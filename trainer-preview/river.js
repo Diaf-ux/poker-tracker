@@ -8,7 +8,8 @@ const River = (() => {
       throw Error('Некорректная комбинация карт');
   }
   function rank(cards) {
-    check(cards,7);
+    if(cards.length<5||cards.length>7) throw Error('Expected 5–7 cards');
+    check(cards,cards.length);
     const counts = Array(15).fill(0), suited=[[],[],[],[]];
     for (const c of cards) {
       const r=(c>>2)+2;
@@ -53,69 +54,123 @@ const River = (() => {
       const key=cards.slice().sort().join();
       if(seen.has(key)||!Number.isFinite(weight)||weight<=0) throw Error('Invalid range');
       seen.add(key);
-      const outcome=Math.sign(h-rank([...board,...cards]));
+      const value=rank([...board,...cards]);
+      const outcome=Math.sign(h-value);
       total+=weight;
       units+=(1+outcome)*weight; // win 2, split 1, loss 0
-      return {cards,weight,outcome};
+      return {cards,weight,outcome,value};
     });
     const finalPot=pot+2*bet;
     const ev=(units*finalPot-2*bet*total)/(2*total);
     return {hands,equity:units/(2*total),threshold:bet/finalPot,ev,
       best:Math.abs(ev)<1e-10?'either':ev>0?'call':'fold'};
   }
-  // Conditional weights after the river bet, not population statistics.
-  const profiles=[['Осторожный',1,5],['Регуляр',1,2],['Агрессивный',1,1],['Маньяк',2,1]];
-  function generate(random=Math.random) {
-    const pick=a=>a[Math.floor(random()*a.length)];
-    function shuffle(a) {
-      for(let i=a.length-1;i>0;i--) {
-        const j=Math.floor(random()*(i+1));
-        [a[i],a[j]]=[a[j],a[i]];
-      }
-      return a;
-    }
-    for(let attempt=0;attempt<100;attempt++) {
-      const [s,t,u]=shuffle([0,1,2,3]);
-      const rs=shuffle(Array.from({length:13},(_,i)=>i)).slice(0,5);
-      const high=Math.max(...rs);
-      if(high<8) continue;
-      const board=rs.map((r,i)=>4*r+[s,t,s,u,t][i]);
-      const free=deck.filter(c=>!board.includes(c));
-      const of=r=>free.filter(c=>(c>>2)===r);
-      const spare=rs.filter(r=>r!==high);
-      const kind=pick(high<12?['top','two','over']:['top','two']);
-      const kicker=pick(free.filter(c=>!rs.includes(c>>2)&&(c>>2)>=6));
-      const hero=kind==='over'?shuffle(of(high+1)).slice(0,2):
-        [pick(of(high)),kind==='two'?pick(of(pick(spare))):kicker];
-      const available=free.filter(c=>!hero.includes(c));
-      const h=rank([...hero,...board]);
-      if(Math.floor(h/15**5)!==(kind==='two'?2:1)) continue;
-      // Value candidates: sets and two pairs. Bluffs: missed flop flush draws.
-      const values=[], bluffs=[];
-      for(const [target,pool] of [
-        [values,available.filter(c=>rs.includes(c>>2))],
-        [bluffs,available.filter(c=>c%4===s&&!rs.includes(c>>2))]
-      ]) {
-        shuffle(pool);
-        for(let i=0;i<pool.length && target.length<10;i++)
-          for(let j=i+1;j<pool.length && target.length<10;j++) {
-            const cards=[pool[i],pool[j]];
-            const v=rank([...board,...cards]);
-            if(target===values ? v>h && Math.floor(v/15**5)<=3 : v<15**5)
-              target.push(cards);
-          }
-      }
-      if(values.length<4||bluffs.length<3) continue;
-      const [profile,bw,vw]=pick(profiles);
-      const pot=pick([12,18,24,30,36,48]), bet=pot*pick([2,3,4,6,9])/6;
-      const range=shuffle([...shuffle(values).slice(0,pick([3,4])).map(cards=>({cards,weight:vw})),
-        ...shuffle(bluffs).slice(0,pick([1,2,3])).map(cards=>({cards,weight:bw}))]);
-      const spot={hero,board,profile,pot,bet,range,kind};
-      const answer=solve(spot);
-      if(answer.best!=='either' && Math.abs(answer.ev)>=0.1) return spot;
-    }
-    throw Error('Не удалось подобрать раздачу');
+  // Illustrative conditional likelihoods, not fitted population data.
+  const profiles={'Осторожный':0.25,'Регуляр':0.7,'Агрессивный':1.3,'Маньяк':2.5};
+  const sizes=[1/3,1/2,2/3,1,1.5];
+  const category=v=>Math.floor(v/15**5);
+  function label(v){
+    const c=category(v), high=ranks[Math.floor(v/15**4)%15-2];
+    return ['Старшая карта','Пара','Две пары','Тройка','Стрит','Флеш','Фулл-хаус','Каре','Стрит-флеш'][c]+
+      ([4,8].includes(c)?' до '+high.replace('T','10'):'');
   }
-  return {face,rank,solve,generate};
+  function draw(cards){
+    const rs=new Set(cards.map(c=>c>>2));
+    if(rs.has(12)) rs.add(-1);
+    const suits=[0,0,0,0];
+    for(const c of cards) suits[c%4]++;
+    if(suits.includes(4)) return true;
+    for(let i=-1;i<=8;i++){
+      let hits=0;
+      for(let j=i;j<i+5;j++) hits+=Number(rs.has(j));
+      if(hits===4) return true;
+    }
+    return false;
+  }
+  // BTN opens to 3, BB calls. Each street BB checks, then calls or sees a check back.
+  function model({hero,board,profile,flop,turn}){
+    check(hero,2);check(board,5);check([...hero,...board],7);
+    const aggression=profiles[profile];
+    if(!aggression || ![0,3].includes(flop)||![0,3+flop,6+2*flop].includes(turn)) throw Error('Invalid line');
+    const pot=6+2*(flop+turn);
+    const free=deck.filter(c=>!board.includes(c)), rows=[];
+    // Estimate relative strength using public cards only. Hero blockers apply later.
+    for(let i=0;i<free.length;i++) for(let j=i+1;j<free.length;j++){
+      const cards=[free[i],free[j]];
+      rows.push({cards,value:rank([...board,...cards])});
+    }
+    rows.sort((a,b)=>a.value-b.value);
+    const range=[], mass=sizes.map(()=>0);
+    for(let start=0,end;start<rows.length;start=end){
+      end=start+1;
+      while(end<rows.length && rows[end].value===rows[start].value)end++;
+      const strength=(start+end)/(2*rows.length);
+      for(let k=start;k<end;k++){
+        const {cards}=rows[k], [a,b]=cards;
+        if(hero.includes(a)||hero.includes(b))continue;
+        const hi=b>>2,lo=a>>2;
+        const premium=(hi===lo && hi>=10)||(hi===12 && lo>=11);
+        const playable=hi===lo||a%4===b%4||hi-lo<=2||lo>=7||hi===12;
+        // Premium hands often 3-bet. Weak offsuit calls depend on looseness.
+        let prior=premium?0.17:playable?0.65:0.08*aggression;
+        let hadDraw=false;
+        for(const [n,amount] of [[3,flop],[4,turn]]){
+          const street=board.slice(0,n), holding=[...street,...cards];
+          const made=category(rank(holding));
+          const improving=draw(holding);
+          hadDraw ||= improving;
+          const connects=hi===lo||street.some(c=>cards.some(x=>(x>>2)===(c>>2)));
+          const strong=made>=2 && (connects||made>=4);
+          prior*=strong?0.75:0.95; // check
+          if(amount) prior*=strong?0.7:connects?0.76:improving?0.58:0.035*aggression;
+        }
+        // Relative likelihoods for each bet versus checking (weight 1).
+        const odds=sizes.map(size=>{
+          const polar=(size-1/3)/(1.5-1/3);
+          const value=Math.pow(strength,4+10*polar)*(0.65+polar);
+          const bluff=Math.pow(1-strength,3)*aggression*(hadDraw?0.22:0.045)*(1-0.45*polar);
+          return value+bluff;
+        });
+        const norm=1+odds.reduce((a,b)=>a+b,0);
+        const weights=odds.map((x,i)=>{
+          const w=prior*x/norm;
+          mass[i]+=w;
+          return w;
+        });
+        range.push({cards,weights});
+      }
+    }
+    return {pot,mass,range};
+  }
+  function build(input,random=Math.random){
+    const {pot,mass,range}=model(input);
+    let i=sizes.findIndex(s=>Math.abs(pot*s-input.bet)<1e-8);
+    if(input.bet===undefined){
+      let ticket=random()*mass.reduce((a,b)=>a+b,0);
+      i=mass.findIndex(m=>(ticket-=m)<=0);
+    }
+    if(i<0) throw Error('Unsupported sizing');
+    return {...input,pot,bet:pot*sizes[i],range:range.map(({cards,weights})=>({cards,weight:weights[i]/mass[i]}))};
+  }
+  function generate(random=Math.random){
+    const pick=a=>a[Math.floor(random()*a.length)];
+    for(let attempt=0;attempt<80;attempt++){
+      const shuffled=deck.slice();
+      for(let i=0;i<7;i++){
+        const j=i+Math.floor(random()*(52-i));
+        [shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
+      }
+      const board=shuffled.slice(0,5),hero=shuffled.slice(5,7);
+      const h=rank([...board,...hero]);
+      if(h===rank(board)||category(h)===0)continue;
+      const flop=pick([0,3]),turn=pick([0,3+flop,6+2*flop]);
+      const spot=build({hero,board,flop,turn,profile:pick(Object.keys(profiles))},random);
+      const {ev,equity}=solve(spot);
+      if(Math.abs(ev)>0.01 && equity>0.04 && equity<0.86) return spot;
+    }
+    return build({hero:[42,28],board:[33,38,29,40,18],profile:'Регуляр',flop:3,turn:12,bet:12});
+  }
+  return {face,rank,solve,generate,build,label};
 })();
 if(typeof module!=='undefined') module.exports=River;
+

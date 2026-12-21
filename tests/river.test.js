@@ -29,21 +29,40 @@ for(let i=0;i<10000;i++){
 const royal={board:[32,36,40,44,48],hero:[0,1],range:[{cards:[2,3],weight:1}],pot:12,bet:6};
 assert.equal(R.solve(royal).ev,6);
 assert.throws(()=>R.solve({...royal,hero:[32,1]}));
+const sample={hero:[42,28],board:[33,38,29,40,18],profile:'Маньяк',flop:3,turn:12,bet:12};
+const spot=R.build(sample), example=R.solve(spot);
+assert.equal(spot.pot,36);
+assert.equal(example.threshold,0.2);
+const counts={};
+for(const h of example.hands){
+ const key=R.label(h.value);
+ counts[key]=(counts[key]||0)+1;
+ assert.equal(h.value,reference([...sample.board,...h.cards]));
+}
+assert.deepEqual(['A','K','Q'].map(c=>counts['Стрит до '+c]),[16,154,154]);
+console.log(counts,example.equity,example.ev);
+for(const diff of [{profile:'Регуляр'},{bet:36},{turn:0,bet:12}]){
+ const other=R.build({...sample,...diff});
+ assert.notDeepEqual(spot.range,other.range);
+}
 const results={},times=[];
-for(let i=0;i<10000;i++){
+for(let i=0;i<300;i++){
  const start=performance.now(), s=R.generate(rand), a=R.solve(s);
  times.push(performance.now()-start);
- assert.ok(s.bet<=90 && s.bet>0 && s.pot>0);
+ assert.ok(s.bet<=90 && s.bet>0 && s.pot===6+2*(s.flop+s.turn));
+ assert.equal(s.range.length,990);
  let sum=0,total=0;
+ const hero=reference([...s.board,...s.hero]);
  for(const {cards,weight} of s.range){
    assert.equal(new Set([...s.board,...s.hero,...cards]).size,9);
-   const winner=R.rank([...s.board,...s.hero])>R.rank([...s.board,...cards]);
-   sum+=weight*(winner?s.pot+s.bet:-s.bet);
+   const other=i<10?reference([...s.board,...cards]):R.rank([...s.board,...cards]);
+   sum+=weight*(hero>other?s.pot+s.bet:hero===other?s.pot/2:-s.bet);
    total+=weight;
  }
- assert.equal(a.ev,sum/total);
+ assert.ok(Math.abs(total-1)<1e-10 && Math.abs(a.ev-sum)<1e-9);
  assert.equal(a.best,sum>0?'call':'fold');
  results[a.best]=(results[a.best]||0)+1;
 }
+assert.ok(results.fold && results.call);
 times.sort((a,b)=>a-b);
-console.log(results,'ms median/p95',times[5000],times[9500]);
+console.log(results,'ms median/p95',times[150],times[285]);
