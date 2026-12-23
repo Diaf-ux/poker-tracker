@@ -1,6 +1,6 @@
 // One decision per task. The serializable spec excludes all derived ranges.
 const PokerTasks=(engine=>{
-  const version=1, model='postflop-12';
+  const version=1, model='postflop-13';
   const modes=new Map([
     ['flop-bet',{street:'flop',type:'turn-continuation',deal:engine.generateFlop,restore:engine.flopBet}],
     ['river',{
@@ -57,6 +57,7 @@ const PokerTasks=(engine=>{
       checks.push({name,values,winners:actions.filter(a=>top-values[a]<1e-10)});
     }
     if(raise)raise.stress.forEach((v,i)=>check(i?'callOddsHigh':'callOddsLow',ev,v));
+    if(raise)raise.reStress.forEach((v,i)=>check(i?'reraiseHigh':'reraiseLow',ev,v));
     if(street==='river'){
       for(const test of engine.sensitivity(s).cases)check(test.policy,test.ev,test.raise);
     }else if(raise){

@@ -29,7 +29,7 @@ for(const profile of profiles){
  const byBet=[1.67,2.5,3.33,5,7.5].map(bet=>pct(R.solve(R.build({...x,bet})).equity));
  console.log(profile,shares.map((v,i)=>pct(v/weights[i])),byBet);
  if(profile==='Телефон'){
-   A.equal(pct(sol.equity),11.22);A.equal(sol.hands.length,990);
+   A.equal(pct(sol.equity),13.7);A.equal(sol.hands.length,990);
    console.log('stress',R.sensitivity(x).cases.map(c=>[c.policy,pct(c.equity)]));
    console.log('bluffScale',[0,1,2,4,6,8,10].map(bluffScale=>pct(R.solve(R.build({...x,bluffScale})).equity)));
  }
@@ -65,13 +65,13 @@ A.ok(differences.every(([n,a,b])=>n===920&&a===0&&b===0));
 for(const profile of profiles){
  let flips=0,raises=0;
  for(let i=0;i<20;i++){
-   const x=R.generate(random,undefined,profile),s=R.solve(x),style=R.test.profiles[profile].turn,base=style.callOdds;
+   const x=R.generate(random,undefined,profile),s=R.solve(x),style=R.test.profiles[profile].defense.river,base=style.call;
    const best=factor=>{
      try{
-       style.callOdds=base*factor;
+       style.call=base*factor;
        const r=R.raisePlan(x,s);
        return r&&r.ev>Math.max(0,s.ev)?'raise':s.best;
-     }finally{style.callOdds=base}
+     }finally{style.call=base}
    };
    if(best(1)==='raise')raises++;
    if(best(.5)!==best(2))flips++;

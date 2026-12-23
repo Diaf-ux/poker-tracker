@@ -37,7 +37,7 @@
 <p id="range-info">Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=14"></script><script src="tasks.js?v=5"></script>
+</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=15"></script><script src="tasks.js?v=6"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -111,7 +111,7 @@ function render(){
   if(!flop)return display(PokerTasks.create(mode,{profile:fixedProfile}));
   const fallback=()=>display(PokerTasks.create(mode,{profile:fixedProfile}));
   try{
-    const pending=worker=new Worker('flop-worker.js?v=3');
+    const pending=worker=new Worker('flop-worker.js?v=4');
     pending.onmessage=e=>{
       if(worker!==pending)return;
       if(e.data.pending)return display(e.data);
@@ -169,7 +169,7 @@ function display(nextTask){
   el('raise').hidden=!raise;
   if(raise){
     el('raise').textContent=(raise.to===spot.stack?'Олл-ин ':'Рейз до ')+fmt(raise.to)+' ББ';
-    el('foot').textContent+=' · На рейз BB отвечает фолдом или коллом';
+    el('foot').textContent+=raise.to===spot.stack?' · Против олл-ина BB может сбросить или уравнять':' · BB может сбросить, уравнять или повысить ещё раз';
   }
   el('raise').disabled=el('fold').disabled=el('call').disabled=false;
   el('next').textContent=index===count-1?'Ещё пять раздач':'Следующая раздача';
@@ -196,7 +196,7 @@ function answer(choice){
   let caveat='';
   if(good===null){
     const alt=task.solution.checks.find(c=>c.winners.join()!==task.solution.correct.join());
-    const reason={callOddsLow:'если BB реже коллирует рейз',callOddsHigh:'если BB чаще коллирует рейз',
+    const reason={reraiseLow:'если BB реже делает ререйз',reraiseHigh:'если BB чаще делает ререйз',callOddsLow:'если BB реже коллирует рейз',callOddsHigh:'если BB чаще коллирует рейз',
       airLow:'если BB реже ставит со слабыми руками',airHigh:'если BB чаще ставит со слабыми руками',
       lowBluff:'если BB реже блефует',highBluff:'если BB чаще блефует',thinValue:'если BB чаще ставит со средними руками'};
     el('result-title').textContent='Спорная раздача · без оценки';
@@ -214,13 +214,17 @@ function answer(choice){
   el('raise-note').hidden=!raise;
   if(raise){
     const signed=x=>(x>0?'+':'')+fmt(x)+' ББ';
-    const reason=raise.called<0?
-      'Для безубыточности рейза нужно '+pct(raise.breakEven)+' фолдов BB.'+
-      (raise.ev>0?' Рейз в плюсе за счёт фолдов.':' Фолдов недостаточно.'):
-      'Рейз не убыточен даже при колле BB.';
+    const back=raise.reraise;
+    const branch=back?' Ререйз BB до '+fmt(back.to)+' ББ'+(back.to===spot.stack?' (олл-ин)':'')+
+      ' в '+pct(back.probability)+' случаев. Против него '+(back.action==='call'?'колл':'фолд')+
+      '. Эквити '+pct(back.equity)+'. От начала решения EV колла '+signed(back.callEV)+
+      ', фолда '+signed(back.foldEV)+'.':'';
+    const reason=raise.nonFold<0?' Для безубыточности рейза нужно '+pct(raise.breakEven)+' фолдов BB.':
+      ' При таком соотношении ответов рейз окупается даже без фолдов BB.';
     el('raise-note').textContent='EV рейза до '+fmt(raise.to)+' ББ по модели '+signed(raise.ev)+
-      '. BB сбросит в '+pct(raise.fold)+' случаев, тогда ты получишь '+signed(pot+bet)+
-      '. При колле BB твоё эквити '+pct(raise.equity)+', EV этой ветки '+signed(raise.called)+'. '+reason;
+      '. Фолд BB в '+pct(raise.fold)+' случаев даёт '+signed(pot+bet)+
+      '. Колл BB в '+pct(raise.call)+' случаев. Твоё эквити '+pct(raise.equity)+
+      ', EV этой ветки '+signed(raise.called)+'.'+branch+reason;
   }
   el('explain').textContent=turnMode?'Риверы и руки соперника':'Посмотреть, какие руки сильнее';
   el('rivers').innerHTML='';

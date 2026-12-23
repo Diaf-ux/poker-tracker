@@ -69,6 +69,8 @@ const River = (() => {
   // Flat weights: QQ+/AK, other pairs, suited, broadway, Ax, connected, rest.
   const profiles={
     'Осторожный':{
+      defense:{flop:{call:0.85,raise:0.65},turn:{call:0.72,raise:0.6},river:{checkCall:0.72,call:0.6,raise:0.55}},
+      overplay:0.01,
       note:'Выбирает сильные стартовые руки. На тёрне часто сдаётся под давлением, на ривере редко блефует.',
       flat:[.20,.60,.25,.40,.10,.06,.015],threeBetMix:.20,threeBetWidth:.625,
       flop:{lead:.775,raise:.775,callOdds:.85,air:.25},
@@ -76,6 +78,8 @@ const River = (() => {
       river:{bluff:.25,value:.95,large:.90}
     },
     'Регуляр':{
+      defense:{flop:{call:1,raise:1},turn:{call:1,raise:1},river:{checkCall:1,call:0.95,raise:1}},
+      overplay:0.02,
       note:'Защищает BB избирательно. После чеков на флопе чаще забирает инициативу на тёрне.',
       flat:[.14,.55,.42,.46,.21,.13,.035],threeBetMix:.35,threeBetWidth:.85,
       flop:{lead:1,raise:1,callOdds:1,air:.7},
@@ -83,6 +87,8 @@ const River = (() => {
       river:{bluff:.7,value:1,large:1}
     },
     'Агрессивный':{
+      defense:{flop:{call:1.05,raise:1.35},turn:{call:0.95,raise:1.3},river:{checkCall:0.95,call:0.9,raise:1.25}},
+      overplay:0.04,
       note:'Часто делает чек-рейз с дро и продолжает давить на тёрне. На ривере охотнее ставит крупно.',
       flat:[.09,.46,.48,.41,.26,.21,.07],threeBetMix:.45,threeBetWidth:1.15,
       flop:{lead:1.25,raise:1.45,callOdds:1.05,air:1.3},
@@ -90,6 +96,8 @@ const River = (() => {
       river:{bluff:1.3,value:1.1,large:1.18}
     },
     'Маньяк':{
+      defense:{flop:{call:1.35,raise:1.75},turn:{call:1.25,raise:1.65},river:{checkCall:1.25,call:1.15,raise:1.55}},
+      overplay:0.09,
       note:'Широко заходит в банк, часто атакует и способен крупно блефовать на ривере.',
       flat:[.07,.42,.60,.52,.45,.38,.20],threeBetMix:.55,threeBetWidth:1.75,
       flop:{lead:1.9,raise:1.9,callOdds:1.35,air:2.5},
@@ -97,6 +105,8 @@ const River = (() => {
       river:{bluff:2.5,value:1.15,large:1.35}
     },
     'Телефон':{
+      defense:{flop:{call:2.8,raise:0.42},turn:{call:2.5,raise:0.38},river:{checkCall:2.5,call:2.15,raise:0.32}},
+      overplay:0.13,
       note:'Широко коллирует даже со слабой парой и дро. Редко повышает ставку и редко блефует на ривере.',
       flat:[.42,.84,.78,.81,.62,.56,.27],threeBetMix:.10,threeBetWidth:.25,
       flop:{lead:.55,raise:.32,callOdds:2.8,air:2.1},
@@ -388,7 +398,7 @@ const River = (() => {
     if(!Object.hasOwn(profiles,profile) || !validMove(fm,flop,p.base,false)||!validMove(tm,turn,p.base+2*flop,true)) throw Error('Invalid line');
     const pot=p.base+2*(flop+turn),stack=p.depth-p.invested-flop-turn;
     if(stack<betAmount(pot,sizes[0])) throw Error('No supported river bet');
-    const rows=publicRows(board,flop,turn,fm,tm,p,policy);
+    const rows=publicRows(board,flop,turn,fm,tm,p,policy),boardRank=rank(board);
     const audit=['auditBase','auditThin','auditTight'].includes(policy);
     const style=audit && profile!=='Телефон' ? auditStyle(profiles[profile]) : profiles[profile];
     const blocker=removal(rows);
@@ -408,7 +418,7 @@ const River = (() => {
         const bluff=riverBluff(rows[k],end===rows.length,strength,blocker,style);
         const odds=new Float64Array(5);
         const norm=riverOdds(odds,equity,bluff*bluffScale,style,limit,
-          policy==='thinValue'||policy==='auditThin',!flop&&!turn&&(!p.threeBet||audit||policy==='oldSizing'));
+          policy==='thinValue'||policy==='auditThin',!flop&&!turn&&(!p.threeBet||audit||policy==='oldSizing'),madePair(rows[k].value,boardRank));
         const weights=odds.map((x,i)=>{
           const w=prior*x/norm;
           mass[i]+=w;
@@ -558,6 +568,9 @@ const River = (() => {
     return {...p,board,hero,profile,flop,flopMove,pot,stack:bet,bet,solution};
   }
   // The standalone river and continuation tree use the same public policy.
+  function madePair(value,boardRank){
+    return category(value)<=2&&category(value)>category(boardRank);
+  }
   function riverBluff(row,nuts,strength,blocker,style){
     if(nuts)return 0;
     const [a,b]=row.cards;
@@ -565,12 +578,13 @@ const River = (() => {
       blocker(a,b,strength,row.weight);
   }
   const polarities=sizes.map(x=>(x-1/3)/(1.5-1/3));
-  function riverOdds(out,equity,bluff,style,limit,thin=false,adjust=false){
+  function riverOdds(out,equity,bluff,style,limit,thin=false,adjust=false,privatePair=false){
     let sum=0,scaled=0;
     for(let i=0;i<limit;i++){
       const polar=polarities[i];
       const value=Math.max(.001,equity)**(thin?3+6*polar:4+10*polar)*(.65+polar);
-      out[i]=(value*style.river.value+bluff*(1-.45*polar))*(1+polar*(style.river.large-1));
+      const thinBet=privatePair?(style.overplay||0)*equity*(1-equity)*(1-.8*polar):0;
+      out[i]=(value*style.river.value+thinBet+bluff*(1-.45*polar))*(1+polar*(style.river.large-1));
       sum+=out[i];scaled+=out[i]*sizingFactors[i];
     }
     if(adjust&&scaled)for(let i=0;i<limit;i++)out[i]*=sizingFactors[i]*sum/scaled;
@@ -583,10 +597,10 @@ const River = (() => {
     const bets=amounts.map(amount=>({amount,mass:0,call:0}));
     const odds=new Float64Array(5);
     let check=0,behind=0,stab=0;
-    function add(weight,equity,share,bluff,prepared,strength=equity){
+    function add(weight,equity,share,bluff,prepared,strength=equity,pair=false){
       const rates=prepared?prepared.rates:odds;
-      const checked=weight/(prepared?prepared.norm[bets.length]:riverOdds(odds,equity,scale*bluff,style,bets.length));
-      const call=small===0?1:prepared?prepared.callRate:Math.min(.99,style.turn.callOdds*strength**1.7);
+      const checked=weight/(prepared?prepared.norm[bets.length]:riverOdds(odds,equity,scale*bluff,style,bets.length,false,false,pair));
+      const call=small===0?1:prepared?prepared.callRate:Math.min(.99,style.defense.river.checkCall*strength**1.7);
       check+=checked;
       behind+=checked*share*pot;
       stab+=checked*((1-call)*pot+call*(share*(pot+2*small)-small));
@@ -615,10 +629,10 @@ const River = (() => {
         const row=rows[k];
         row.bluff=riverBluff(row,j===rows.length,strength,block,style);
         if(row.rates&&row.hand){
-          riverOdds(row.rates,row.equity,row.bluff,style,5);
+          riverOdds(row.rates,row.equity,row.bluff,style,5,false,false,row.pair);
           row.norm[0]=1;
           for(let n=0;n<5;n++)row.norm[n+1]=row.norm[n]+row.rates[n];
-          row.callRate=Math.min(.99,style.turn.callOdds*strength**1.7);
+          row.callRate=Math.min(.99,style.defense.river.checkCall*strength**1.7);
         }
       }
     }
@@ -635,57 +649,71 @@ const River = (() => {
     }
     return chosen/sum;
   }
-  // Response to the offered raise. No access to hero's actual cards or outcome.
-  function raisePlan(s,result,factor=1,batch=false){
+  // The same observed re-raise must get one decision across the entire range.
+  function raisePlan(s,result,factor=1,batch=false,aggression=1){
     const {stack,bet,pot,profile,board}=s;
     if(stack<=bet)return null;
     const to=Math.min(stack,betAmount(bet,3)),price=(to-bet)/(pot+2*to);
-    const street=board.length===3?'flop':'turn',river=board.length===5;
-    const odds=profiles[profile][street].callOdds;
+    const river=board.length===5,street=river?'river':board.length===3?'flop':'turn';
+    const style=profiles[profile],defense=style.defense[street];
+    const back=river?Math.min(stack,betAmount(to,3)):stack;
+    const leverage=(back-to)/(pot+2*to);
     const publicHands=river?new Map(s.range.map(h=>[h.cards.join(),h])):null;
-    const calls=new Map();
-    let mass=0,units=0;
-    const air=[.5,1.5].map(scale=>({scale,sum:0,call:0,share:0}));
+    const calls=new Map(),won=pot+bet;
+    // Variants share public cards, never a hidden-hand-dependent hero decision.
+    const scenarios=[[1,1,1],[.5,1,1],[2,1,1],[1,.5,1],[1,1.5,1],[1,1,.5],[1,1,2]];
+    const stats=scenarios.slice(0,batch?7:1).map(()=>({sum:0,call:0,share:0,back:0,backShare:0}));
     for(const h of result.hands){
-      let base,weak=false;
+      let base,weak=false,value,bluff;
       if(river){
         const {equity:q,nuts}=publicHands.get(h.cards.join());
         base=nuts?1:1/(1+Math.exp(14*(.74-q)));
+        value=nuts ? .82:.4*q**15;
+        bluff=nuts?0:.025*(1-q)**3;
       }else{
         const t=streetInfo(board,h.cards);
         weak=!t.strong&&!t.connects;
-        base=t.monster ? 1 : t.strong ? .91 : t.improving ?
-          (street==='flop' ? .68 : .43) : t.connects ? .34 : .025;
+        base=t.monster?1:t.strong ? .91:t.improving?(street==='flop' ? .68:.43):t.connects ? .34:.025;
+        value=t.monster ? .70:t.strong ? .23:t.connects ? .012:0;
+        bluff=t.strong?0:t.improving?(street==='flop' ? .11:.055):weak ? .006:0;
       }
-      const adjusted=base*odds*factor*Math.exp(8*(.22-price));
-      const call=adjusted/(1-base+adjusted);
-      calls.set(h.cards.join(),call);
-      if(batch&&!river)for(const test of air){
-        const w=h.weight*(weak?test.scale:1);
-        test.sum+=w;test.call+=w*call;test.share+=w*call*h.equity;
+      const odds=base*defense.call*factor*Math.exp(8*(.22-price));
+      const smooth=odds/(1-base+odds);
+      const pressure=to===stack?0:aggression*defense.raise*(value+bluff*style.river.bluff)/
+        (1+Math.max(0,leverage-1)**2);
+      const equity=river?(1+h.outcome)/2:h.equity;
+      const weights=[];
+      for(let i=0;i<stats.length;i++){
+        const [c,a,r]=scenarios[i],v=stats[i],w=h.weight*(weak?a:1);
+        const rr=pressure*r/(1+pressure*r);
+        const call=(1-rr)*smooth*responseScale(smooth,c);
+        weights.push(call);
+        v.sum+=w;v.call+=w*call;v.share+=w*call*equity;
+        v.back+=w*rr;v.backShare+=w*rr*equity;
       }
-      mass+=h.weight*call;
-      units+=h.weight*call*(river?(1+h.outcome)/2:h.equity);
+      calls.set(h.cards.join(),weights);
     }
-    const equity=units/mass;
-    const won=pot+bet,fold=Math.max(0,1-mass);
-    const continuation=river||to===stack?null:
-      (street==='flop'?flopBet:turnBet)(s,{to,calls,batch}).solution;
-    const called=continuation?continuation.ev:equity*(pot+2*to)-to;
-    const plan={to,fold,equity,called,ev:fold*won+mass*called,
-      breakEven:called<0?-called/(won-called):0};
+    const cont=river||to===stack?null:(street==='flop'?flopBet:turnBet)(s,{to,calls,batch}).solution;
+    function evaluateBranch(v,i){
+      const call=v.call/v.sum,rr=v.back/v.sum,fold=Math.max(0,1-call-rr);
+      const equity=v.share/v.call;
+      const called=cont?(i?cont.adjusted[i-1].ev:cont.ev):equity*(pot+2*to)-to;
+      const backEquity=v.back?v.backShare/v.back:0;
+      const callEV=backEquity*(pot+2*back)-back;
+      const response=Math.max(-to,callEV);
+      const nonFold=(call*called+rr*response)/(call+rr);
+      return {to,fold,call,equity,called,nonFold,ev:fold*won+call*called+rr*response,
+        breakEven:nonFold<0?-nonFold/(won-nonFold):0,
+        reraise:rr?{to:back,probability:rr,equity:backEquity,callEV,foldEV:-to,
+          action:callEV>=-to?'call':'fold',ev:response}:null};
+    }
+    const plans=stats.map(evaluateBranch),plan=plans[0];
     if(batch){
-      if(!river)plan.rangeStress=air.map((test,i)=>{
-        const value=continuation?continuation.adjusted[i+2].ev:test.share/test.call*(pot+2*to)-to;
-        return won+(value-won)*test.call/test.sum;
-      });
-      if(board.length===4)plan.rangeStress.push(...[3,4].map(i=>
-        continuation?fold*won+mass*continuation.adjusted[i+1].ev:plan.ev));
-      plan.stress=[.5,2].map((scale,i)=>{
-        if(!continuation)return raisePlan(s,result,scale).ev;
-        const alt=continuation.adjusted[i];
-        return (1-mass*alt.ratio)*won+mass*alt.ratio*alt.ev;
-      });
+      plan.stress=[plans[1].ev,plans[2].ev];
+      plan.reStress=plan.reraise?[plans[5].ev,plans[6].ev]:[];
+      if(!river)plan.rangeStress=[plans[3].ev,plans[4].ev];
+      if(street==='turn')for(const i of [6,7])
+        plan.rangeStress.push(cont?plan.ev+plan.call*(cont.adjusted[i].ev-plan.called):plan.ev);
     }
     return plan;
   }
@@ -700,7 +728,7 @@ const River = (() => {
     const paid=raise?.to??bet,after=pot+2*paid,remaining=stack-paid;
     const free=deck.filter(c=>!board.includes(c)),first=board.slice(0,3);
     const rows=[],hands=[],rivers=[],cache=new Int32Array(52**3);
-    const variants=raise?(raise.batch?[[1,1],[.5,1],[2,1],[.5,1],[1.5,1],[1,.5],[1,1.5]]:[[1,1]]):[[1,1],[.5,1],[1.5,1],[1,.5],[1,1.5]];
+    const variants=raise?(raise.batch?[[1,1],[1,1],[1,1],[.5,1],[1.5,1],[1,1],[1,1],[1,.5],[1,1.5]]:[[1,1]]):[[1,1],[.5,1],[1.5,1],[1,.5],[1,1.5]];
     const totals=variants.map(()=>({weight:0,value:0}));
     for(let i=0;i<free.length;i++)for(let j=i+1;j<free.length;j++){
       const a=free[i],b=free[j],cards=[a,b],row={a,b,cards};
@@ -713,9 +741,9 @@ const River = (() => {
       const prior=bbWeight(p,profile,a,b)*
         bbLikelihood(f,flopMove,style,false,undefined,p.threeBet,undefined,p.base,p.depth-p.invested,flop)*
         bbLikelihood(t,'lead',style,false,flopMove,p.threeBet,undefined,pot,stack,bet);
-      const sizing=raise?raise.calls.get(cards.join()):1;
+      const responses=raise?.calls.get(cards.join());
       row.weights=variants.map(([scale],v)=>{
-        const w=prior*sizing*(raise&&v<3?responseScale(sizing,scale):t.strong||t.connects?1:scale);
+        const w=prior*(responses?.[v]??responses?.[0]??1)*(t.strong||t.connects?1:scale);
         totals[v].weight+=w;
         return w;
       });
@@ -726,7 +754,7 @@ const River = (() => {
     let win=0,tie=0;
     for(const card of free){
       if(hero.includes(card))continue;
-      const h=rank([...board,...hero,card]),legal=[];
+      const h=rank([...board,...hero,card]),legal=[],boardRank=rank([...board,card]);
       for(const row of rows){
         const {a,b}=row;
         if(a===card||b===card)continue;
@@ -751,7 +779,7 @@ const River = (() => {
           if(share===1)win+=w;
           if(share===.5)tie+=w;
           for(let v=0;v<branches.length;v++)
-            branches[v].add(r.weights[v],r.equity,share,r.bluff,null,strength);
+            branches[v].add(r.weights[v],r.equity,share,r.bluff,null,strength,madePair(r.rank,boardRank));
         }
       }
       branches.forEach((b,v)=>{
@@ -814,7 +842,7 @@ const River = (() => {
     const paid=raise?.to??bet,bank=pot+2*paid,left=stack-paid,size=Math.min(bank/2,left);
     const free=deck.filter(c=>!board.includes(c)),live=free.filter(c=>!hero.includes(c));
     const rows=[],hands=[],turns=[];
-    const scales=raise?(raise.batch?[1,.5,2,.5,1.5]:[1]):[1,.5,1.5];
+    const scales=raise?(raise.batch?[1,1,1,.5,1.5,1,1]:[1]):[1,.5,1.5];
     const totals=scales.map(()=>({weight:0,value:0}));
     const amounts=earlySizes.map(x=>betAmount(bank,x)).filter(x=>x<left);
     if(!amounts.length)amounts.push(left);
@@ -825,17 +853,17 @@ const River = (() => {
       const info=streetInfo(board,cards);
       row.ip=ipWeight(p,a,b)*continueBTN(info,!!raise);
       if(hero.includes(a)||hero.includes(b))continue;
-      const weight=bbWeight(p,profile,a,b)*bbLikelihood(info,'lead',style,false,undefined,p.threeBet,undefined,pot,stack,bet)*
-        (raise?raise.calls.get(cards.join()):1);
+      const weight=bbWeight(p,profile,a,b)*bbLikelihood(info,'lead',style,false,undefined,p.threeBet,undefined,pot,stack,bet);
+      const responses=raise?.calls.get(cards.join());
       row.rates=new Float64Array(5);
       row.norm=new Float64Array(6);
       row.weights=scales.map((scale,i)=>{
-        const w=weight*(raise&&i<3?responseScale(raise.calls.get(cards.join()),scale):info.strong||info.connects?1:scale);
+        const w=weight*(responses?.[i]??1)*(info.strong||info.connects?1:scale);
         totals[i].weight+=w;
         return w;
       });
-      total+=weight;
-      row.hand={cards,weight,value:rank([...board,a,b]),equity:0};
+      total+=row.weights[0];
+      row.hand={cards,weight:row.weights[0],value:rank([...board,a,b]),equity:0};
       hands.push(row.hand);
     }
     if(preview)preview({pending:true,spot:{...input,pot,stack},solution:{
@@ -874,9 +902,10 @@ const River = (() => {
         });
       }
       for(const river of live)if(river!==card){
-        const h=rank([...turn,river,...hero]),legal=[];
+        const h=rank([...turn,river,...hero]),legal=[],boardRank=rank([...turn,river]);
         for(const r of possible)if(r.a!==river&&r.b!==river){
           r.value=r.rank=showdown(r.a,r.b,Math.min(card,river),Math.max(card,river));
+          r.pair=madePair(r.rank,boardRank);
           legal.push(r);
         }
         legal.sort((a,b)=>a.rank-b.rank);

@@ -1,9 +1,9 @@
 const assert=require('node:assert/strict'),R=require('../trainer-preview/river'),T=require('../trainer-preview/tasks');
 const near=(x,y)=>assert.ok(Math.abs(x-y)<1e-8,x+' != '+y);
 const base={profile:'Телефон',position:'HU',depth:50,open:2.5,threeBet:false,hero:[31,32],board:[21,29,12,18,17],
-  flop:0,turn:0,flopMove:'check',turnMove:'check',bet:5,version:1,model:'postflop-12',mode:'river'};
+  flop:0,turn:0,flopMove:'check',turnMove:'check',bet:5,version:1,model:'postflop-13',mode:'river'};
 const control=T.replay(base);
-near(control.solution.equity,.11221281275931416);
+near(control.solution.equity,.1369878277680527);
 assert.ok(control.solution.stable&&control.solution.checks.every(c=>c.winners.join()==='fold'));
 const bluff=T.replay({...base,profile:'Маньяк',position:'HJ',depth:200,open:3,hero:[9,11],board:[29,45,7,23,6],bet:2.17});
 assert.ok(!bluff.solution.stable);
