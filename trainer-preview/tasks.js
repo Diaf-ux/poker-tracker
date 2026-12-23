@@ -1,6 +1,6 @@
 // One decision per task. The serializable spec excludes all derived ranges.
 const PokerTasks=(engine=>{
-  const version=1, model='river-10';
+  const version=1, model='postflop-11';
   const modes=new Map([
     ['flop-bet',{street:'flop',type:'turn-continuation',deal:engine.generateFlop,restore:engine.flopBet}],
     ['river',{
@@ -30,7 +30,7 @@ const PokerTasks=(engine=>{
   }
   function assemble(mode,s,r){
     const {street,type}=adapter(mode), spec=specFor(mode,s);
-    const {hands,best,equity,threshold,ev}=r;
+    const {hands,equity,threshold,ev}=r;
     let win=r.win,tie=r.tie;
     if(win===undefined){
       let w=0,t=0,total=0;
@@ -41,7 +41,14 @@ const PokerTasks=(engine=>{
       }
       win=w/total;tie=t/total;
     }
-    const gap=Math.abs(ev)/(s.pot+2*s.bet);
+    const raise=engine.raisePlan(s,r);
+    const evByAction={fold:0,call:ev};
+    if(raise)evByAction.raise=raise.ev;
+    const actions=Object.keys(evByAction);
+    const values=Object.values(evByAction).sort((a,b)=>b-a);
+    const correct=actions.filter(a=>values[0]-evByAction[a]<1e-10);
+    const best=correct.length>1?'either':correct[0];
+    const gap=(values[0]-values[1])/(s.pot+2*s.bet);
     const difficulty=gap<.05?'hard':gap<.15?'medium':'easy';
     const tags=[street,'pot-odds',s.threeBet?'three-bet':'single-raised',
       s.position==='HU'?'heads-up':'six-max'];
@@ -49,11 +56,10 @@ const PokerTasks=(engine=>{
     if(s.bet===s.stack)tags.push('all-in');
     if([s.flopMove,s.turnMove].includes('raise'))tags.push('check-raise');
     if(new Set(s.board.map(c=>c>>2)).size<s.board.length)tags.push('paired-board');
-    const actions=['fold','call'];
+    if(raise)tags.push('raise-option');
     return {id:JSON.stringify(spec),spec,street,type,difficulty,tags,actions,
       spot:{...spec,pot:s.pot,stack:s.stack,invested:s.invested,dead:s.dead},
-      solution:{best,equity,threshold,ev,evByAction:{fold:0,call:ev},
-        correct:best==='either'?actions.slice():[best],win,tie,loss:Math.max(0,1-win-tie),
+      solution:{best,equity,threshold,ev,evByAction,raise,correct,win,tie,loss:Math.max(0,1-win-tie),
         hands,rivers:r.rivers??[],turns:r.turns??[]}};
   }
   function create(mode,{random=Math.random,profile}={}){

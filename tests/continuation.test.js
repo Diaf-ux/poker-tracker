@@ -18,7 +18,7 @@ for(const profile of Object.keys(R.notes)){
  const results=new Set();
  for(let i=0;i<20;i++){
   const h=R.generateTurnBet(random,profile),s=h.solution;
-  assert.ok(h.stack>h.bet && [h.pot/2,h.pot].includes(h.bet));
+  assert.ok(h.stack>h.bet && [1/3,.5,2/3,1].some(x=>Math.round(x*h.pot*100)/100===h.bet));
   assert.equal(s.hands.length,1035);
   assert.equal(s.rivers.length,46);
   assert.ok(s.stable);

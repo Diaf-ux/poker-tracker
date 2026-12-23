@@ -17,13 +17,15 @@ for(const profile of Object.keys(R.notes))for(const mode of ['turn-all-in','turn
   assert.equal(s.rivers.length,mode==='river'?0:46);
   const direct=mode==='turn-bet'?R.turnBet(t.spec).solution:mode==='river'?R.solve(R.build(t.spec)):R.turnAllIn(t.spec).solution;
   assert.equal(s.ev,direct.ev);
-  assert.equal(s.best,direct.best);
+  const max=Math.max(...Object.values(s.evByAction));
+  assert.equal(s.evByAction[s.best],max);
+  assert.equal(t.actions.includes('raise'),t.spot.bet<t.spot.stack);
   for(const a of t.actions){
     const result=T.grade(t,a);
-    assert.equal(result.good,a===direct.best);
-    assert.equal(result.lossBB,result.good?0:Math.abs(direct.ev));
+    assert.equal(result.good,s.evByAction[a]===max);
+    assert.equal(result.lossBB,max-s.evByAction[a]);
   }
-  assert.throws(()=>T.grade(t,'raise'));
+  assert.throws(()=>T.grade(t,'check'));
   assert.throws(()=>T.replay({...t.spec,model:'other'}));
 }
 assert.throws(()=>T.create('unknown'));
