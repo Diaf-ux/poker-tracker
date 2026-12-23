@@ -2,6 +2,7 @@
 const PokerTasks=(engine=>{
   const version=1, model='river-10';
   const modes=new Map([
+    ['flop-bet',{street:'flop',type:'turn-continuation',deal:engine.generateFlop,restore:engine.flopBet}],
     ['river',{
       street:'river',type:'river-call',
       deal:(random,profile)=>engine.generate(random,undefined,profile),
@@ -44,7 +45,7 @@ const PokerTasks=(engine=>{
     const difficulty=gap<.05?'hard':gap<.15?'medium':'easy';
     const tags=[street,'pot-odds',s.threeBet?'three-bet':'single-raised',
       s.position==='HU'?'heads-up':'six-max'];
-    if(mode==='turn-bet')tags.push('implied-odds','reverse-implied-odds');
+    if(mode==='turn-bet'||mode==='flop-bet')tags.push('implied-odds','reverse-implied-odds');
     if(s.bet===s.stack)tags.push('all-in');
     if([s.flopMove,s.turnMove].includes('raise'))tags.push('check-raise');
     if(new Set(s.board.map(c=>c>>2)).size<s.board.length)tags.push('paired-board');
@@ -53,7 +54,7 @@ const PokerTasks=(engine=>{
       spot:{...spec,pot:s.pot,stack:s.stack,invested:s.invested,dead:s.dead},
       solution:{best,equity,threshold,ev,evByAction:{fold:0,call:ev},
         correct:best==='either'?actions.slice():[best],win,tie,loss:Math.max(0,1-win-tie),
-        hands,rivers:r.rivers??[]}};
+        hands,rivers:r.rivers??[],turns:r.turns??[]}};
   }
   function create(mode,{random=Math.random,profile}={}){
     const s=adapter(mode).deal(random,profile);

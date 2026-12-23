@@ -8,9 +8,11 @@
 <div id="progress" aria-hidden="true"></div>
 <div class="modes" aria-label="Режим тренировки">
 <button id="river-mode" aria-pressed="true">Ривер</button>
+<button id="flop-mode" aria-pressed="false">Флоп</button>
 <button id="bet-mode" aria-pressed="false">Тёрн</button>
 <button id="turn-mode" aria-pressed="false">Тёрн · Олл-ин</button></div>
-<div class="meta"><span id="format"></span><span id="kind"></span></div>
+<p id="loading" role="status" hidden>Считаю варианты тёрна и ривера…</p>
+<div id="lesson"><div class="meta"><span id="format"></span><span id="kind"></span></div>
 <section class="table" aria-label="Покерный стол">
 <div id="seats"></div>
 <div class="pot">БАНК СО СТАВКОЙ<strong id="pot-label"></strong></div>
@@ -35,7 +37,7 @@
 <p id="range-info">Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></main><script src="river.js?v=11"></script><script src="tasks.js?v=2"></script>
+</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=12"></script><script src="tasks.js?v=3"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -58,13 +60,13 @@ function breakdown(hands,showResult){
   }).join('');
 }
 const count=5;
-let mode='river',turnMode=false,ordinary=false;
-const modes={'river-mode':'river','bet-mode':'turn-bet','turn-mode':'turn-all-in'};
+let mode='river',turnMode=false,ordinary=false,flop=false;
+const modes={'flop-mode':'flop-bet','river-mode':'river','bet-mode':'turn-bet','turn-mode':'turn-all-in'};
 for(const [id,key] of Object.entries(modes)) el(id).onclick=()=>{
   if(mode===key)return;
   mode=key;
   turnMode=mode!=='river';
-  ordinary=mode==='turn-bet';
+  flop=mode==='flop-bet';ordinary=flop||mode==='turn-bet';
   for(const [button,value] of Object.entries(modes)) el(button).setAttribute('aria-pressed',String(value===mode));
   restart();
 };
@@ -98,8 +100,28 @@ function seats(s){
       '<div><b>'+label+'</b><small>'+sub+'</small></div>'+dealer+'</div>';
   }).join('');
 }
+let worker;
 function render(){
-  task=PokerTasks.create(mode,{profile:fixedProfile});
+  worker?.terminate();
+  worker=null;
+  answered=false;
+  el('lesson').hidden=flop;
+  el('loading').hidden=!flop;
+  if(!flop)return display(PokerTasks.create(mode,{profile:fixedProfile}));
+  const fallback=()=>display(PokerTasks.create(mode,{profile:fixedProfile}));
+  try{
+    const pending=worker=new Worker('flop-worker.js?v=1');
+    pending.onmessage=e=>{if(worker===pending)display(e.data)};
+    pending.onerror=()=>{if(worker===pending)fallback()};
+    pending.postMessage({profile:fixedProfile});
+  }catch{fallback()}
+}
+function display(nextTask){
+  worker?.terminate();
+  worker=null;
+  el('lesson').hidden=false;
+  el('loading').hidden=true;
+  task=nextTask;
   spot=task.spot;
   el('opponent-name').textContent=spot.profile+(fixedProfile?' · вся серия':'');
   el('opponent-note').textContent=River.notes[spot.profile];
@@ -110,11 +132,11 @@ function render(){
   el('counter').textContent='Раздача '+(index+1)+' / '+count;
   progress();
   const hu=spot.position==='HU',seat=hu?'BTN':spot.position;
-  el('format').textContent='Кэш · '+(turnMode?'Тёрн':'Ривер')+' · '+(hu?'Хедз-ап':'6-max')+' · '+spot.depth+' ББ';
+  el('format').textContent='Кэш · '+(flop?'Флоп':turnMode?'Тёрн':'Ривер')+' · '+(hu?'Хедз-ап':'6-max')+' · '+spot.depth+' ББ';
   el('kind').textContent=spot.threeBet?'3-бет':'Опен-рейз';
   el('kind').className=spot.threeBet?'raised':'';
   el('seats').innerHTML=seats(spot);
-  el('board').innerHTML=cardsHTML(board)+(turnMode?'<div class="card unknown" aria-label="Неизвестный ривер">?</div>':'');
+  el('board').innerHTML=cardsHTML(board)+(flop?'<div class="card unknown" aria-label="Неизвестный тёрн">?</div>':'')+(turnMode?'<div class="card unknown" aria-label="Неизвестный ривер">?</div>':'');
   el('hero').innerHTML=cardsHTML(hero);
   el('bet-label').textContent=(turnMode&&!ordinary?'BB олл-ин ':'BB ставит ')+fmt(bet)+' ББ';
   el('pot-label').textContent=fmt(pot+bet)+' ББ';
@@ -124,13 +146,15 @@ function render(){
   const defense=spot.threeBet?'BB 3-бет до '+fmt(spot.invested)+' ББ, ты колл':'BB колл';
   el('line').innerHTML=[
     ['Префлоп',opening+', '+defense],
+    ...(flop?[['Флоп','BB ставит '+fmt(bet)+' ББ в банк '+fmt(pot)+' ББ']]:[
     ['Флоп',River.describe(spot.flopMove,spot.flop,fmt)],
     ...(turnMode ? [['Тёрн',(ordinary?'BB ставит ':'BB олл-ин ')+fmt(bet)+' ББ в банк '+fmt(pot)+' ББ']] : [
     ['Тёрн',River.describe(spot.turnMove,spot.turn,fmt)],
     ['Ривер','BB ставит '+fmt(bet)+' ББ в банк '+fmt(pot)+' ББ']])
+    ])
   ].map(([street,text])=>'<div><b>'+street+'</b><span>'+text+'</span></div>').join('');
-  el('range-info').textContent=(turnMode?'46 неизвестных карт, 1 035 рук BB на тёрне.':'45 неизвестных карт, 990 рук BB на ривере.')+' Проценты показывают вес группы в учебной модели.';
-  el('foot').textContent=ordinary?'Без рейка · После колла возможны ставки на ривере':turnMode?'Без рейка · После колла учитываем все риверы без ставок':'Без рейка · После колла сразу вскрытие';
+  el('range-info').textContent=(flop?'47 неизвестных карт, 1 081 рука BB на флопе.':turnMode?'46 неизвестных карт, 1 035 рук BB на тёрне.':'45 неизвестных карт, 990 рук BB на ривере.')+' Проценты показывают вес группы в учебной модели.';
+  el('foot').textContent=flop?'Без рейка и рейзов · Учитываем ставки на тёрне и ривере':ordinary?'Без рейка · После колла возможны ставки на ривере':turnMode?'Без рейка · После колла учитываем все риверы без ставок':'Без рейка · После колла сразу вскрытие';
   el('range').innerHTML=breakdown(task.solution.hands,false);
   el('range').parentElement.open=false;
   el('call').textContent='Колл · '+fmt(bet)+' ББ';
@@ -157,7 +181,7 @@ function answer(choice){
   el('raise-note').hidden=turnMode;
   el('explain').textContent=turnMode?'Риверы и руки соперника':'Посмотреть, какие руки сильнее';
   el('rivers').innerHTML='';
-  if(turnMode){
+  if(turnMode&&!ordinary){
     el('math').textContent+=' Учтены 1 035 рук BB × 44 ривера = 45 540 исходов с весами.';
     const sorted=task.solution.rivers.slice().sort((a,b)=>b.equity-a.equity);
     el('rivers').innerHTML='<p>Твоё эквити, если выйдет эта карта. Руки BB с ней исключены.</p><div class="river-grid">'+
@@ -169,15 +193,24 @@ function answer(choice){
     const baseline=equity*(pot+2*bet)-bet;
     const signed=x=>(x>0?'+':'')+fmt(x)+' ББ';
     const delta=ev-baseline;
-    el('math').textContent='EV колла с игрой на ривере '+signed(ev)+'. Без дальнейших ставок '+signed(baseline)+'. Влияние ривера '+signed(delta)+'. Фолд даёт 0 ББ.'+
+    const future=flop?'на тёрне и ривере':'на ривере';
+    el('math').textContent='EV колла с игрой '+future+' '+signed(ev)+'. Без дальнейших ставок '+signed(baseline)+'. Влияние будущих ставок '+signed(delta)+'. Фолд даёт 0 ББ.'+
       (baseline*ev<0?' Будущие ставки меняют решение.':'');
     el('explain').textContent='План на 46 риверов и диапазон BB';
     const plan=r=>'<details><summary>'+hand([r.card])+' · Эквити '+pct(r.equity)+' · EV '+signed(r.ev)+'</summary>'+
       '<p>После чека BB — '+(r.afterCheck==='bet'?'ставка '+fmt(r.size)+' ББ':'чек')+'. '+r.bets.map(b=>'На ставку '+fmt(b.amount)+' ББ — '+(b.action==='call'?'колл':'фолд')+'.').join(' ')+'</p></details>';
+    if(flop){
+      el('explain').textContent='План на 47 тёрнов и диапазон BB';
+      el('rivers').innerHTML='<p>После колла в банке '+fmt(pot+2*bet)+' ББ. На тёрне возможны чек или ставка в полбанка. На ривере BB также может поставить банк. Все ставки ограничены стеком. Рейзов нет.</p>'+
+        '<p>EV для каждой карты включает цену колла на флопе и игру на обеих следующих улицах. Эквити рассчитано до вскрытия без фолдов.</p>'+
+        task.solution.turns.slice().sort((a,b)=>b.ev-a.ev).map(plan).join('');
+      el('ev-math').textContent='Порог '+pct(threshold)+' применим только без будущих ставок. EV усреднён по 1 081 руке BB, 45 тёрнам и 44 риверам для каждой руки. Частоты действий заданы учебной моделью.';
+    }else{
     el('rivers').innerHTML='<p>После колла в банке '+fmt(pot+2*bet)+' ББ. BB может чекнуть или поставить полбанка либо банк в пределах стека. После его чека ты можешь чекнуть или поставить полбанка. Без рейзов.</p>'+
       '<p>EV каждой карты учитывает цену колла на тёрне. Эквити показано до действий на ривере.</p>'+
       task.solution.rivers.slice().sort((a,b)=>b.ev-a.ev).map(plan).join('');
     el('ev-math').textContent='Порог '+pct(threshold)+' применим только без будущих ставок. Для решения усредняем EV по 46 картам с учётом их вероятностей и действий BB. Всего 45 540 исходов. Частоты действий заданы учебной моделью.';
+  }
   }
   el('result').hidden=false;
   el('result').scrollIntoView({behavior:'smooth',block:'start'});

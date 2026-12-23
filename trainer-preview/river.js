@@ -713,8 +713,111 @@ const River = (() => {
     if(ordinary)return turnBet({profile,board:[0,4,8,47],hero:[12,16],depth:100,flop:3,flopMove:'call',bet:6});
     return turnAllIn({profile,board:[0,4,8,47],hero:[12,16],depth:50,threeBet:true,flop:10.5,flopMove:'call'});
   }
+  function flopBet(input){
+    const {board,hero,profile,bet}=input;
+    check(board,3);check(hero,2);check([...board,...hero],5);
+    const p=preflop(input),style=profiles[profile],pot=p.base,stack=p.depth-p.invested;
+    if(!Object.hasOwn(profiles,profile)||bet!==pot/2||bet>=stack)throw Error('Invalid flop');
+    const bank=pot+2*bet,left=stack-bet,size=Math.min(bank/2,left);
+    const free=deck.filter(c=>!board.includes(c)),live=free.filter(c=>!hero.includes(c));
+    const rows=[],hands=[],turns=[];
+    let total=0,win=0,tie=0;
+    for(const a of free)for(const b of free)if(a<b){
+      const cards=[a,b],row={a,b,cards,rank:0};
+      rows.push(row);
+      if(hero.includes(a)||hero.includes(b))continue;
+      const weight=bbWeight(p,profile,a,b)*leadChance(streetInfo(board,cards),style);
+      total+=weight;
+      row.hand={cards,weight,value:rank([...board,a,b]),equity:0};
+      hands.push(row.hand);
+    }
+    // Same four extra cards give the same showdown rank in any order.
+    const cache=new Int32Array(270725);
+    function showdown(a,b,c,d){
+      if(a>c)[a,c]=[c,a];
+      if(b>d)[b,d]=[d,b];
+      if(b>c)[b,c]=[c,b];
+      const key=a+b*(b-1)/2+c*(c-1)*(c-2)/6+d*(d-1)*(d-2)*(d-3)/24;
+      return cache[key]||(cache[key]=rank([...board,a,b,c,d]));
+    }
+    for(const card of live){
+      const turn=[...board,card],possible=rows.filter(r=>r.a!==card&&r.b!==card);
+      let mass=0,lead=0,fold=0,behind=0,called=0,barrel=0,units=0;
+      for(const r of possible)if(r.hand){
+        const info=streetInfo(turn,r.cards),w=r.hand.weight;
+        const resp=response(info,style,false,'lead');
+        r.draw=info.improving;
+        r.lead=w*leadChance(info,style,'lead',p.threeBet);
+        r.check=w-r.lead;
+        r.call=r.check*resp.call/(1-resp.raise);
+        mass+=w;lead+=r.lead;fold+=r.check-r.call;
+      }
+      for(const river of live)if(river!==card){
+        const h=rank([...turn,river,...hero]),legal=[];
+        for(const r of possible)if(r.a!==river&&r.b!==river){
+          r.rank=showdown(r.a,r.b,Math.min(card,river),Math.max(card,river));
+          legal.push(r);
+        }
+        legal.sort((a,b)=>a.rank-b.rank);
+        const pass=riverBranches(bank,left,style,1);
+        const attack=riverBranches(bank+2*size,left-size,style,1);
+        const defend=riverBranches(bank+2*size,left-size,style,1);
+        for(let i=0,j;i<legal.length;i=j){
+          j=i+1;
+          while(j<legal.length&&legal[j].rank===legal[i].rank)j++;
+          const strength=(i+j)/(2*legal.length);
+          for(let k=i;k<j;k++){
+            const r=legal[k];
+            if(!r.hand)continue;
+            const share=(1+Math.sign(h-r.rank))/2,w=r.hand.weight;
+            r.hand.equity+=share/(45*44);
+            units+=share*w;
+            if(share===1)win+=w;
+            if(share===.5)tie+=w;
+            const missed=r.draw&&category(r.rank)<4;
+            pass.add(r.check,strength,share,missed);
+            attack.add(r.call,strength,share,missed);
+            defend.add(r.lead,strength,share,missed);
+          }
+        }
+        behind+=pass.finish(1).value;
+        called+=attack.finish(1).value;
+        barrel+=defend.finish(1).value;
+      }
+      // Hero acts on the turn before seeing any of the 44 rivers.
+      const stab=bank*fold+called/44-size*(mass-lead-fold);
+      const defend=barrel/44-size*lead;
+      turns.push({card,probability:mass/(45*total),equity:units/(44*mass),
+        ev:(Math.max(behind/44,stab)+Math.max(0,defend))/mass-bet,
+        check:1-lead/mass,afterCheck:stab>behind/44?'bet':'check',size,
+        bets:[{amount:size,probability:lead/mass,action:defend>0?'call':'fold'}]});
+    }
+    for(const h of hands)h.weight/=total;
+    hands.sort((a,b)=>a.value-b.value);
+    win/=total*45*44;tie/=total*45*44;
+    const ev=turns.reduce((sum,t)=>sum+t.probability*t.ev,0);
+    return {...p,board,hero,profile,flop:null,flopMove:null,pot,stack,bet,
+      solution:{hands,turns,equity:win+tie/2,win,tie,threshold:bet/bank,ev,
+        best:Math.abs(ev)<1e-10?'either':ev>0?'call':'fold'}};
+  }
+  function generateFlop(random=Math.random,selected){
+    const pick=a=>a[Math.floor(random()*a.length)],profile=selected??pick(Object.keys(profiles));
+    if(!Object.hasOwn(profiles,profile))throw Error('Unknown profile');
+    const p=preflop({position:pick(['HU','BTN','CO','HJ']),depth:pick([50,100,200]),
+      open:pick([2.5,3]),threeBet:random()<profiles[profile].threeBetMix});
+    const ip=sampler((a,b)=>ipWeight(p,a,b)),oop=sampler((a,b)=>bbWeight(p,profile,a,b));
+    for(let i=0;i<500;i++){
+      const hero=ip(random),bb=oop(random);
+      if(hero.some(c=>bb.includes(c)))continue;
+      const pool=deck.filter(c=>!hero.includes(c)&&!bb.includes(c));
+      const board=Array.from({length:3},()=>pool.splice(Math.floor(random()*pool.length),1)[0]);
+      if(random()<leadChance(streetInfo(board,bb),profiles[profile]))
+        return flopBet({...p,profile,hero,board,bet:p.base/2});
+    }
+    return flopBet({...p,profile,board:[0,5,39],hero:[12,16],bet:p.base/2});
+  }
   const testHooks=typeof module==="undefined"?{}:{test:{riverBranches,streetInfo,leadChance,profiles,draw,missedFactor,removal,historyRows,btnAction,playStreet,bbLikelihood,response,preflop,ipWeight,bbWeight}};
-  return {...testHooks,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  return {...testHooks,flopBet,generateFlop,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 
