@@ -84,3 +84,4 @@ p{margin:10px 0;line-height:1.5}
 .river-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(102px,1fr));gap:4px;margin-bottom:14px}
 .river-grid span{background:#213731;padding:6px;border-radius:6px;display:flex;justify-content:space-between;font-size:13px}
 .river-grid b{color:var(--mint)}
+.modes #turn-mode{flex:1.55}.modes button{padding:4px;font-size:13px}#rivers summary{font-size:13px}

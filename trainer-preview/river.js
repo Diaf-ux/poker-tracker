@@ -569,13 +569,121 @@ const River = (() => {
       rivers:rivers.map(r=>({card:r.card,probability:r.mass/(44*total),equity:r.units/(2*r.mass)}))};
     return {...p,board,hero,profile,flop,flopMove,pot,stack:bet,bet,solution};
   }
-  function generateTurn(random=Math.random,selected){
+  // River response after calling a non-all-in turn bet. BB's policy uses
+  // public board percentiles, never the actual hero holding.
+  function riverBranches(pot,stack,style,scale){
+    const small=Math.min(stack,betAmount(pot,.5)),big=Math.min(stack,pot);
+    const amounts=stack===0?[]:small===big?[small]:[small,big];
+    const bets=amounts.map(amount=>({amount,mass:0,call:0}));
+    let check=0,behind=0,stab=0;
+    function add(weight,strength,share,missed){
+      const value=style.river.value*strength**4;
+      const bluff=scale*style.river.bluff*(1-strength)**3*(missed ? .42:.10);
+      const odds=stack===0?0:value+bluff;
+      const checked=weight/(1+odds);
+      const large=style.river.large*(value*strength**3+bluff*.5);
+      const fraction=large/(odds+large||1);
+      const call=small===0?1:Math.min(.99,style.turn.callOdds*strength**1.7);
+      check+=checked;
+      behind+=checked*share*pot;
+      stab+=checked*((1-call)*pot+call*(share*(pot+2*small)-small));
+      for(let i=0;i<bets.length;i++){
+        const w=checked*odds*(bets.length===1?1:i?fraction:1-fraction);
+        const b=bets[i];
+        b.mass+=w;
+        b.call+=w*(share*(pot+2*b.amount)-b.amount);
+      }
+    }
+    function finish(mass){
+      // Maximize only AFTER summing across all indistinguishable hands.
+      const value=Math.max(behind,stab)+bets.reduce((v,b)=>v+Math.max(0,b.call),0);
+      return {value,check:check/mass,afterCheck:stab>behind?'bet':'check',size:small,
+        bets:bets.map(b=>({amount:b.amount,probability:b.mass/mass,action:b.call>0?'call':'fold'}))};
+    }
+    return {add,finish};
+  }
+  function turnBet(input){
+    const {board,hero,profile,flop,flopMove,bet}=input;
+    check(board,4);check(hero,2);check([...board,...hero],6);
+    const p=preflop(input),style=profiles[profile],pot=p.base+2*flop,stack=p.depth-p.invested-flop;
+    if(!Object.hasOwn(profiles,profile)||!validMove(flopMove,flop,p.base,false)||
+       ![pot/2,pot].includes(bet)||bet>=stack) throw Error('Invalid turn bet');
+    const after=pot+2*bet,remaining=stack-bet;
+    const free=deck.filter(c=>!board.includes(c)),first=board.slice(0,3);
+    const rows=[],hands=[],rivers=[],cache=new Int32Array(52**3);
+    const variants=[[1,1],[.5,1],[1.5,1],[1,.5],[1,1.5]];
+    const totals=variants.map(()=>({weight:0,value:0}));
+    for(let i=0;i<free.length;i++)for(let j=i+1;j<free.length;j++){
+      const a=free[i],b=free[j],cards=[a,b],row={a,b,cards};
+      rows.push(row);
+      if(hero.includes(a)||hero.includes(b))continue;
+      const f=streetInfo(first,cards),t=streetInfo(board,cards);
+      const prior=bbWeight(p,profile,a,b)*bbLikelihood(f,flopMove,style,false)*
+        leadChance(t,style,flopMove,p.threeBet);
+      const full=t.strong ? .58:t.improving ? .42:t.connects ? .19:.30;
+      const sizing=bet===pot?full:1-full;
+      row.weights=variants.map(([scale],v)=>{
+        const w=prior*sizing*(t.strong||t.connects?1:scale);
+        totals[v].weight+=w;
+        return w;
+      });
+      row.draw=t.improving;
+      row.hand={cards,weight:row.weights[0],value:rank([...board,a,b]),equity:0};
+      hands.push(row.hand);
+    }
+    let win=0,tie=0;
+    for(const card of free){
+      if(hero.includes(card))continue;
+      const h=rank([...board,...hero,card]),legal=[];
+      for(const row of rows){
+        const {a,b}=row;
+        if(a===card||b===card)continue;
+        const key=card<a?(card*52+a)*52+b:card<b?(a*52+card)*52+b:(a*52+b)*52+card;
+        row.rank=cache[key]||(cache[key]=rank([...board,a,b,card]));
+        legal.push(row);
+      }
+      legal.sort((a,b)=>a.rank-b.rank);
+      const branches=variants.map(([,scale])=>riverBranches(after,remaining,style,scale));
+      let mass=0,units=0;
+      for(let i=0,j;i<legal.length;i=j){
+        j=i+1;
+        while(j<legal.length&&legal[j].rank===legal[i].rank)j++;
+        const strength=(i+j)/(2*legal.length);
+        for(let k=i;k<j;k++){
+          const r=legal[k];
+          if(!r.hand)continue;
+          const share=(1+Math.sign(h-r.rank))/2,w=r.weights[0];
+          r.hand.equity+=share/44;
+          mass+=w;units+=share*w;
+          if(share===1)win+=w;
+          if(share===.5)tie+=w;
+          for(let v=0;v<branches.length;v++)
+            branches[v].add(r.weights[v],strength,share,r.draw&&category(r.rank)<4);
+        }
+      }
+      branches.forEach((b,v)=>{
+        const plan=b.finish(mass);
+        totals[v].value+=plan.value;
+        if(!v)rivers.push({card,probability:mass/(44*totals[0].weight),equity:units/mass,
+          ev:plan.value/mass-bet,check:plan.check,afterCheck:plan.afterCheck,size:plan.size,bets:plan.bets});
+      });
+    }
+    const total=totals[0].weight;
+    for(const h of hands)h.weight/=total;
+    hands.sort((a,b)=>a.value-b.value);
+    const cases=totals.map(t=>t.value/(44*t.weight)-bet),ev=cases[0];
+    const equity=(win+tie/2)/(44*total);
+    const solution={hands,rivers,equity,win:win/(44*total),tie:tie/(44*total),threshold:bet/after,
+      ev,best:Math.abs(ev)<1e-10?'either':ev>0?'call':'fold',stable:cases.every(x=>x*Math.sign(ev)>.01)};
+    return {...p,board,hero,profile,flop,flopMove,pot,stack,bet,solution};
+  }
+  function generateTurn(random=Math.random,selected,ordinary=false){
     const pick=a=>a[Math.floor(random()*a.length)];
     const profile=selected??pick(Object.keys(profiles)),style=profiles[profile];
     if(!Object.hasOwn(profiles,profile)) throw Error('Unknown profile');
     for(let attempt=0;attempt<80;attempt++){
-      const p=preflop({position:pick(['HU','BTN','CO','HJ']),depth:pick([50,50,100]),
-        open:pick([2.5,3]),threeBet:random()<.75});
+      const p=preflop({position:pick(['HU','BTN','CO','HJ']),depth:pick(ordinary?[50,100,200]:[50,50,100]),
+        open:pick([2.5,3]),threeBet:random()<(ordinary?style.threeBetMix:.75)});
       const ip=sampler((a,b)=>ipWeight(p,a,b)),oop=sampler((a,b)=>bbWeight(p,profile,a,b));
       for(let trial=0;trial<30;trial++){
         const hero=ip(random),bb=oop(random);
@@ -585,6 +693,16 @@ const River = (() => {
         const f=playStreet(board.slice(0,3),hero,bb,style,undefined,random,p.base);
         if(!f)continue;
         const spr=(p.depth-p.invested-f.amount)/(p.base+2*f.amount);
+        if(ordinary){
+          const size=pick([.5,1]);
+          if(spr<=size)continue;
+          const info=streetInfo(board,hero);
+          if(!info.connects&&!info.improving&&!info.strong)continue;
+          const s=turnBet({...p,profile,hero,board,flop:f.amount,flopMove:f.move,bet:size*(p.base+2*f.amount)});
+          const r=s.solution;
+          if(r.stable&&r.equity>.07&&r.equity<.87&&Math.abs(r.ev)>.015*s.pot)return s;
+          break;
+        }
         if(spr<.25||spr>2)continue;
         const s=turnAllIn({...p,profile,hero,board,flop:f.amount,flopMove:f.move});
         const r=s.solution;
@@ -592,10 +710,11 @@ const River = (() => {
         break;
       }
     }
+    if(ordinary)return turnBet({profile,board:[0,4,8,47],hero:[12,16],depth:100,flop:3,flopMove:'call',bet:6});
     return turnAllIn({profile,board:[0,4,8,47],hero:[12,16],depth:50,threeBet:true,flop:10.5,flopMove:'call'});
   }
-  const testHooks=typeof module==="undefined"?{}:{test:{streetInfo,leadChance,profiles,draw,missedFactor,removal,historyRows,btnAction,playStreet,bbLikelihood,response,preflop,ipWeight,bbWeight}};
-  return {...testHooks,turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  const testHooks=typeof module==="undefined"?{}:{test:{riverBranches,streetInfo,leadChance,profiles,draw,missedFactor,removal,historyRows,btnAction,playStreet,bbLikelihood,response,preflop,ipWeight,bbWeight}};
+  return {...testHooks,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 

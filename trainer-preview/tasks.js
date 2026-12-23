@@ -7,6 +7,11 @@ const PokerTasks=(engine=>{
       deal:(random,profile)=>engine.generate(random,undefined,profile),
       restore:spec=>engine.build(spec)
     }],
+    ['turn-bet',{
+      street:'turn',type:'river-continuation',
+      deal:(random,profile)=>engine.generateTurnBet(random,profile),
+      restore:spec=>engine.turnBet(spec)
+    }],
     ['turn-all-in',{
       street:'turn',type:'all-in-equity',
       deal:(random,profile)=>engine.generateTurn(random,profile),
@@ -35,10 +40,11 @@ const PokerTasks=(engine=>{
       }
       win=w/total;tie=t/total;
     }
-    const gap=Math.abs(equity-threshold);
+    const gap=Math.abs(ev)/(s.pot+2*s.bet);
     const difficulty=gap<.05?'hard':gap<.15?'medium':'easy';
     const tags=[street,'pot-odds',s.threeBet?'three-bet':'single-raised',
       s.position==='HU'?'heads-up':'six-max'];
+    if(mode==='turn-bet')tags.push('implied-odds','reverse-implied-odds');
     if(s.bet===s.stack)tags.push('all-in');
     if([s.flopMove,s.turnMove].includes('raise'))tags.push('check-raise');
     if(new Set(s.board.map(c=>c>>2)).size<s.board.length)tags.push('paired-board');
