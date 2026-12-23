@@ -67,6 +67,23 @@ const River = (() => {
   }
   // Illustrative conditional likelihoods, not fitted population data.
   const profiles={'Осторожный':0.25,'Регуляр':0.7,'Агрессивный':1.3,'Маньяк':2.5};
+  // Relative BB flat-call weights vs BTN 3 BB. These class splits are
+  // hypotheses, not frequencies inferred from selectively shown cards.
+  // Columns: QQ+/AK, other pairs, suited, broadway, Ax, connected, rest.
+  const calls={
+    'Осторожный':[.20,.60,.25,.40,.10,.06,.015],
+    'Регуляр':[.14,.55,.42,.46,.21,.13,.035],
+    'Агрессивный':[.09,.46,.48,.41,.26,.21,.07],
+    'Маньяк':[.07,.42,.60,.52,.45,.38,.20]
+  };
+  function callWeight(profile,a,b){
+    const hi=b>>2,lo=a>>2;
+    const premium=(hi===lo && hi>=10)||(hi===12 && lo>=11);
+    const group=premium?0:hi===lo?1:a%4===b%4?2:lo>=8?3:hi===12?4:hi-lo<=2?5:6;
+    return calls[profile][group];
+  }
+  // Check-through on both streets only. Preserve each holding's lead rate.
+  const sizingFactors=[.96,.96,2.31,.27,.27];
   const sizes=[1/3,1/2,2/3,1,1.5];
   const category=v=>Math.floor(v/15**5);
   function label(v){
@@ -94,7 +111,7 @@ const River = (() => {
     else {check(hero,2);check([...hero,...board],7);}
     if(!Number.isFinite(bluffScale)||bluffScale<0||bluffScale>10) throw Error("Invalid bluff scale");
     const aggression=profiles[profile];
-    if(!aggression || ![0,3].includes(flop)||![0,3+flop,6+2*flop].includes(turn)) throw Error('Invalid line');
+    if(!Object.hasOwn(profiles,profile) || ![0,3].includes(flop)||![0,3+flop,6+2*flop].includes(turn)) throw Error('Invalid line');
     const pot=6+2*(flop+turn);
     const free=deck.filter(c=>!board.includes(c)), rows=[];
     // Estimate relative strength using public cards only. Hero blockers apply later.
@@ -113,10 +130,7 @@ const River = (() => {
         const {cards}=rows[k], [a,b]=cards;
         if(hero.includes(a)||hero.includes(b))continue;
         const hi=b>>2,lo=a>>2;
-        const premium=(hi===lo && hi>=10)||(hi===12 && lo>=11);
-        const playable=hi===lo||a%4===b%4||hi-lo<=2||lo>=7||hi===12;
-        // Premium hands often 3-bet. Weak offsuit calls depend on looseness.
-        let prior=premium?0.17:playable?0.65:0.08*aggression;
+        let prior=callWeight(profile,a,b);
         let hadDraw=false;
         for(const [n,amount] of [[3,flop],[4,turn]]){
           const street=board.slice(0,n), holding=[...street,...cards];
@@ -136,7 +150,12 @@ const River = (() => {
           const bluff=Math.pow(1-strength,3)*aggression*(hadDraw?0.22:0.045)*(1-0.45*polar);
           return value+bluff*bluffScale;
         });
-        const norm=1+odds.reduce((a,b)=>a+b,0);
+        const sum=odds.reduce((a,b)=>a+b,0);
+        const norm=1+sum;
+        if(!flop && !turn){
+          const adjusted=odds.reduce((acc,x,i)=>acc+x*sizingFactors[i],0);
+          for(let i=0;i<odds.length;i++) odds[i]*=sizingFactors[i]*sum/adjusted;
+        }
         const weights=odds.map((x,i)=>{
           const w=prior*x/norm;
           mass[i]+=w;
@@ -157,6 +176,12 @@ const River = (() => {
     if(i<0) throw Error('Unsupported sizing');
     return {...input,pot,bet:pot*sizes[i],range:range.map(({cards,weights})=>({cards,weight:weights[i]/mass[i]}))};
   }
+  function robust(spot,ev){
+    return [0.5,1.5].every(bluffScale=>{
+      const alternative=solve(build({...spot,bluffScale})).ev;
+      return alternative*Math.sign(ev)>0.01;
+    });
+  }
   function generate(random=Math.random){
     const pick=a=>a[Math.floor(random()*a.length)];
     for(let attempt=0;attempt<80;attempt++){
@@ -171,7 +196,9 @@ const River = (() => {
       const flop=pick([0,3]),turn=pick([0,3+flop,6+2*flop]);
       const spot=build({hero,board,flop,turn,profile:pick(Object.keys(profiles))},random);
       const {ev,equity}=solve(spot);
-      if(Math.abs(ev)>0.01 && equity>0.04 && equity<0.86) return spot;
+      if(Math.abs(ev)<=0.01 || equity<=0.04 || equity>=0.86) continue;
+      // Do not grade a borderline decision as a clear error.
+      if(robust(spot,ev)) return spot;
     }
     return build({hero:[42,28],board:[33,38,29,40,18],profile:'Регуляр',flop:3,turn:12,bet:12});
   }

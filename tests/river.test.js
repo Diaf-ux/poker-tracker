@@ -49,6 +49,7 @@ const results={},times=[];
 for(let i=0;i<300;i++){
  const start=performance.now(), s=R.generate(rand), a=R.solve(s);
  times.push(performance.now()-start);
+ assert.ok(R.sensitivity(s).stable);
  assert.ok(s.bet<=90 && s.bet>0 && s.pot===6+2*(s.flop+s.turn));
  assert.equal(s.range.length,990);
  let sum=0,total=0;
@@ -73,7 +74,7 @@ console.log(results,'ms median/p95',times[150],times[285]);
  assert.equal(stable,false);
  assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
  assert.deepEqual(cases.map(c=>c.best),['fold','call','call']);
- assert.ok(Math.abs(cases[0].ev+0.00356258)<1e-7);
+ assert.ok(Math.abs(cases[0].ev+0.32587148)<1e-7);
  const lead=R.leadProbability(input);
  assert.ok(lead>0 && lead<1 && lead>R.leadProbability({...input,bluffScale:0.5}));
  assert.throws(()=>R.sensitivity({...input,bet:undefined}));
@@ -86,4 +87,13 @@ console.log(results,'ms median/p95',times[150],times[285]);
  assert.ok(forecast.lead>0 && forecast.lead<1);
  assert.ok(Math.abs(forecast.bySize.reduce((s,x)=>s+x.probability,0)-forecast.lead)<1e-12);
  assert.throws(()=>R.build(args));
+}
+{
+ const args={board:[36,8,45,11,37],profile:'Регуляр',flop:0,turn:0};
+ const {lead,bySize}=R.publicForecast(args);
+ const large=bySize.filter(x=>x.size>=1).reduce((s,x)=>s+x.probability,0)/lead;
+ assert.ok(large>0.06 && large<0.11);
+ assert.ok(bySize[2].probability>bySize[1].probability);
+ const fallback=R.generate(()=>0);
+ assert.ok(R.sensitivity(fallback).stable);
 }
