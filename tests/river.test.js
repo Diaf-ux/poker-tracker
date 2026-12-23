@@ -73,8 +73,8 @@ console.log(results,'ms median/p95',times[150],times[285]);
  const {cases,stable}=R.sensitivity(input);
  assert.equal(stable,false);
  assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
- assert.deepEqual(cases.map(c=>c.best),['fold','call','call']);
- assert.ok(Math.abs(cases[0].ev+0.92557134)<1e-7);
+ assert.deepEqual(cases.map(c=>c.best),['fold','fold','call']);
+ assert.ok(Math.abs(cases[0].ev+2.29658285)<1e-7);
  const lead=R.leadProbability(input);
  assert.ok(lead>0 && lead<1 && lead>R.leadProbability({...input,bluffScale:0.5}));
  assert.throws(()=>R.sensitivity({...input,bet:undefined}));
@@ -114,20 +114,41 @@ console.log(results,'ms median/p95',times[150],times[285]);
  assert.ok(missedFactor(combo,0)>missedFactor(none,0));
  for(let made=4;made<=8;made++) assert.equal(missedFactor(combo,made),0);
  // Compare the index with a direct scan of all candidate BTN hands.
- const board=ids('2s 5s 9s Jd Kc'), rows=[];
- for(let a=0;a<52;a++) for(let b=a+1;b<52;b++){
-   if(!board.includes(a)&&!board.includes(b))rows.push({cards:[a,b],value:R.rank([...board,a,b])});
+ const board=ids('2s 5s 9s Jd Kc');
+ for(const [flop,turn] of [[0,0],[0,3],[0,6],[3,0],[3,6],[3,12]]){
+   const rows=R.test.historyRows(board,flop,turn);
+   assert.equal(rows.length,1081);
+   const factor=removal(rows);
+   const pct=rows.map(({value})=>rows.reduce((n,r)=>n+(r.value<value?1:r.value===value ? .5 : 0),0)/rows.length);
+   const high=rows.filter((_,i)=>pct[i]>=.8),low=rows.filter((_,i)=>pct[i]<=.3);
+   const mass=group=>group.reduce((sum,r)=>sum+r.weight,0);
+   rows.forEach(({cards,weight,equity,value},i)=>{
+     const blocked=r=>r.cards.some(c=>cards.includes(c));
+     const share=group=>mass(group.filter(blocked))/mass(group);
+     const expected=Math.max(.65,Math.min(1.35,1+2*(share(high)-share(low))));
+     assert.ok(Math.abs(factor(...cards,pct[i],weight)-expected)<1e-12);
+     let units=0,total=0,n=0;
+     for(const r of rows) if(!blocked(r)){
+       n++;total+=r.weight;
+       units+=r.weight*(1+Math.sign(value-r.value));
+     }
+     assert.equal(n,990);
+     assert.ok(Math.abs(equity-units/(2*total))<1e-11);
+   });
  }
- rows.sort((a,b)=>a.value-b.value);
- const factor=removal(rows);
- const pct=rows.map(({value})=>rows.reduce((n,r)=>n+(r.value<value?1:r.value===value ? .5 : 0),0)/rows.length);
- const high=rows.filter((_,i)=>pct[i]>=.8),low=rows.filter((_,i)=>pct[i]<=.3);
- const factors=rows.map(({cards},i)=>{
-   const share=group=>group.filter(r=>r.cards.some(c=>cards.includes(c))).length/group.length;
-   const expected=Math.max(.65,Math.min(1.35,1+2*(share(high)-share(low))));
-   const actual=factor(...cards,pct[i]);
-   assert.ok(Math.abs(actual-expected)<1e-12);
-   return actual;
- });
- assert.ok(Math.min(...factors)<1 && Math.max(...factors)>1);
+ const line={board,profile:'Регуляр',flop:3,turn:6,bet:12};
+ const first=R.build({...line,hero:ids('As 4d')});
+ const second=R.build({...line,hero:ids('7h 8h')});
+ // Changing hidden cards can remove hands and renormalize, never change BB policy.
+ const index=new Map(second.range.map(r=>[r.cards.join(),r.weight]));
+ const ratios=first.range.filter(r=>index.has(r.cards.join())).map(r=>r.weight/index.get(r.cards.join()));
+ assert.ok(ratios.length>800 && Math.max(...ratios)-Math.min(...ratios)<1e-10);
+ const hands=[0,6,12].map(t=>R.test.historyRows(board,3,t));
+ const target=ids('Ah As');
+ const weights=hands.map(rs=>rs.find(r=>r.cards.join()===target.join()).weight);
+ assert.equal(new Set(weights).size,3);
+ for(const r of hands[0]){
+   const p=[0,6,12].reduce((sum,t)=>sum+R.test.btnAction(r.second,t,3),0);
+   assert.ok(Math.abs(p-1)<1e-12);
+ }
 }

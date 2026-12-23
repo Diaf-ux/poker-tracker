@@ -114,10 +114,83 @@ const River = (() => {
     if(d.flush || d.multiple) return .22;
     return d.straight ? .12 : .045;
   }
-  // Proxy BTN distribution: all legal hands before BB removal. Use tied
-  // groups as a whole. Count each removed combo once even if both cards match.
+  // Illustrative BTN policy. Only cards visible at the time of each action.
+  function openBTN(a,b){
+    const hi=b>>2,lo=a>>2;
+    if(hi===lo || hi===12 || lo>=8) return .98;
+    if(a%4===b%4) return hi>=10 || hi-lo<=3 ? .90 : .52;
+    return hi>=10 || (hi>=7 && hi-lo<=2) ? .65 : .11;
+  }
+  function streetInfo(street,cards){
+    const made=category(rank([...street,...cards]));
+    const d=draw(street,cards);
+    const improving=made<4 && (d.flush||d.straight);
+    const pair=(cards[0]>>2)===(cards[1]>>2);
+    const connects=pair||street.some(c=>cards.some(x=>(x>>2)===(c>>2)));
+    const strong=made>=2 && (connects||made>=4);
+    return {strong,connects,improving,d};
+  }
+  function btnAction(info,amount,previousBet){
+    const {strong,connects,improving}=info;
+    const bet=strong ? .78 : improving ? .61 : connects ? .46 : previousBet ? .26 : .33;
+    if(!amount) return 1-bet;
+    // Flop has one supported size. On turn split betting mass between half and pot.
+    if(previousBet===undefined) return bet;
+    const full=strong ? .54 : improving ? .39 : connects ? .18 : .31;
+    return bet*(amount===6+2*previousBet ? full : 1-full);
+  }
+  // Weighted showdown equity vs BTN. For each tie group count lower and
+  // equal holdings, subtracting both blocked cards and correcting overlap.
+  function equities(rows){
+    const all=new Float64Array(52), lower=new Float64Array(52), same=new Float64Array(52);
+    let total=0,below=0;
+    for(const {cards:[a,b],weight:w} of rows){
+      total+=w; all[a]+=w; all[b]+=w;
+    }
+    for(let i=0,j;i<rows.length;i=j){
+      same.fill(0);
+      let tied=0;
+      for(j=i;j<rows.length && rows[j].value===rows[i].value;j++){
+        const {cards:[a,b],weight:w}=rows[j];
+        tied+=w; same[a]+=w; same[b]+=w;
+      }
+      for(let k=i;k<j;k++){
+        const {cards:[a,b],weight:w}=rows[k];
+        const win=below-lower[a]-lower[b],split=tied-same[a]-same[b]+w;
+        rows[k].equity=Math.max(0,Math.min(1,(win+split/2)/(total-all[a]-all[b]+w)));
+      }
+      below+=tied;
+      for(let k=i;k<j;k++){
+        const {cards:[a,b],weight:w}=rows[k];
+        lower[a]+=w; lower[b]+=w;
+      }
+    }
+  }
+  function historyRows(board,flop,turn){
+    const free=deck.filter(c=>!board.includes(c)), rows=[];
+    const f=board.slice(0,3),t=board.slice(0,4);
+    for(let i=0;i<free.length;i++) for(let j=i+1;j<free.length;j++){
+      const a=free[i],b=free[j],cards=[a,b];
+      const first=streetInfo(f,cards),second=streetInfo(t,cards);
+      const weight=openBTN(a,b)*btnAction(first,flop)*btnAction(second,turn,flop);
+      rows.push({cards,value:rank([...board,...cards]),weight,first,second});
+    }
+    rows.sort((a,b)=>a.value-b.value);
+    equities(rows);
+    return rows;
+  }
+  // Reuse public calculations for the three bluff scenarios of one task.
+  let lastKey,lastRows;
+  function publicRows(board,flop,turn){
+    const key=[...board,flop,turn].join(',');
+    if(key!==lastKey){
+      lastRows=historyRows(board,flop,turn);
+      lastKey=key;
+    }
+    return lastRows;
+  }
   function removal(rows){
-    const high=new Uint16Array(52),low=new Uint16Array(52);
+    const high=new Float64Array(52),low=new Float64Array(52);
     let strong=0,weak=0;
     for(let i=0,j;i<rows.length;i=j){
       j=i+1;
@@ -125,13 +198,15 @@ const River = (() => {
       const pct=(i+j)/(2*rows.length);
       const bucket=pct>=.8?high:pct<=.3?low:null;
       if(!bucket) continue;
-      if(bucket===high) strong+=j-i; else weak+=j-i;
-      for(let k=i;k<j;k++) for(const c of rows[k].cards) bucket[c]++;
+      for(let k=i;k<j;k++){
+        if(bucket===high) strong+=rows[k].weight; else weak+=rows[k].weight;
+      }
+      for(let k=i;k<j;k++) for(const c of rows[k].cards) bucket[c]+=rows[k].weight;
     }
-    return (a,b,pct)=>{
+    return (a,b,pct,w)=>{
       if(!strong || !weak) return 1;
-      const blockedStrong=(high[a]+high[b]-Number(pct>=.8))/strong;
-      const blockedWeak=(low[a]+low[b]-Number(pct<=.3))/weak;
+      const blockedStrong=(high[a]+high[b]-w*Number(pct>=.8))/strong;
+      const blockedWeak=(low[a]+low[b]-w*Number(pct<=.3))/weak;
       return Math.max(.65,Math.min(1.35,1+2*(blockedStrong-blockedWeak)));
     };
   }
@@ -144,13 +219,7 @@ const River = (() => {
     const aggression=profiles[profile];
     if(!Object.hasOwn(profiles,profile) || ![0,3].includes(flop)||![0,3+flop,6+2*flop].includes(turn)) throw Error('Invalid line');
     const pot=6+2*(flop+turn);
-    const free=deck.filter(c=>!board.includes(c)), rows=[];
-    // Estimate relative strength using public cards only. Hero blockers apply later.
-    for(let i=0;i<free.length;i++) for(let j=i+1;j<free.length;j++){
-      const cards=[free[i],free[j]];
-      rows.push({cards,value:rank([...board,...cards])});
-    }
-    rows.sort((a,b)=>a.value-b.value);
+    const rows=publicRows(board,flop,turn);
     const blocker=removal(rows);
     let totalPrior=0;
     const range=[], mass=sizes.map(()=>0);
@@ -161,28 +230,25 @@ const River = (() => {
       for(let k=start;k<end;k++){
         const {cards}=rows[k], [a,b]=cards;
         if(hero.includes(a)||hero.includes(b))continue;
-        const hi=b>>2,lo=a>>2;
+        const {first,second,weight,equity}=rows[k];
         let prior=callWeight(profile,a,b);
-        let turnDraw;
-        for(const [n,amount] of [[3,flop],[4,turn]]){
-          const street=board.slice(0,n), holding=[...street,...cards];
-          const made=category(rank(holding));
-          const d=draw(street,cards);
-          const improving=made<4 && (d.flush||d.straight);
-          if(n===4) turnDraw=d;
-          const connects=hi===lo||street.some(c=>cards.some(x=>(x>>2)===(c>>2)));
-          const strong=made>=2 && (connects||made>=4);
-          prior*=strong?0.75:0.95; // check
-          if(amount) prior*=strong?0.7:connects?0.76:improving?0.58:0.035*aggression;
+        for(const [info,amount] of [[first,flop],[second,turn]]){
+          const {strong,connects,improving}=info;
+          prior*=strong?0.75:0.95;
+          if(amount){
+            const full=info===second && amount===6+2*flop;
+            prior*=strong ? .70 : connects ? (full ? .52 : .76) :
+              improving ? (full ? .32 : .58) : (full ? .012 : .035)*aggression;
+          }
         }
         totalPrior+=prior;
         const made=category(rows[k].value);
         const bluffBase=rows[k].value===rows.at(-1).value ? 0 :
-          Math.pow(1-strength,3)*aggression*missedFactor(turnDraw,made)*blocker(a,b,strength);
+          Math.pow(1-equity,3)*aggression*missedFactor(second.d,made)*blocker(a,b,strength,weight);
         // Relative likelihoods for each bet versus checking (weight 1).
         const odds=sizes.map(size=>{
           const polar=(size-1/3)/(1.5-1/3);
-          const value=Math.pow(strength,4+10*polar)*(0.65+polar);
+          const value=Math.pow(Math.max(.001,equity),4+10*polar)*(0.65+polar);
           const bluff=bluffBase*(1-0.45*polar);
           return value+bluff*bluffScale;
         });
@@ -210,7 +276,7 @@ const River = (() => {
       i=mass.findIndex(m=>(ticket-=m)<=0);
     }
     if(i<0) throw Error('Unsupported sizing');
-    return {...input,pot,bet:pot*sizes[i],range:range.map(({cards,weights})=>({cards,weight:weights[i]/mass[i]}))};
+    return {...input,pot,bet:pot*sizes[i],range:range.map(({cards,weights})=>({cards:cards.slice(),weight:weights[i]/mass[i]}))};
   }
   function robust(spot,ev){
     return [0.5,1.5].every(bluffScale=>{
@@ -222,21 +288,24 @@ const River = (() => {
     const pick=a=>a[Math.floor(random()*a.length)];
     for(let attempt=0;attempt<80;attempt++){
       const shuffled=deck.slice();
-      for(let i=0;i<7;i++){
+      for(let i=0;i<5;i++){
         const j=i+Math.floor(random()*(52-i));
         [shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
       }
-      const board=shuffled.slice(0,5),hero=shuffled.slice(5,7);
-      const h=rank([...board,...hero]);
-      if(h===rank(board)||category(h)===0)continue;
+      const board=shuffled.slice(0,5);
       const flop=pick([0,3]),turn=pick([0,3+flop,6+2*flop]);
+      const rows=publicRows(board,flop,turn);
+      let ticket=random()*rows.reduce((sum,r)=>sum+r.weight,0);
+      const selected=rows.find(r=>(ticket-=r.weight)<=0) || rows.at(-1);
+      const hero=selected.cards.slice(),h=selected.value;
+      if(h===rank(board)||category(h)===0)continue;
       const spot=build({hero,board,flop,turn,profile:pick(Object.keys(profiles))},random);
       const {ev,equity}=solve(spot);
       if(Math.abs(ev)<=0.01 || equity<=0.04 || equity>=0.86) continue;
       // Do not grade a borderline decision as a clear error.
       if(robust(spot,ev)) return spot;
     }
-    return build({hero:[42,28],board:[33,38,29,40,18],profile:'Регуляр',flop:3,turn:12,bet:12});
+    return build({hero:[42,28],board:[33,38,29,40,18],profile:'Маньяк',flop:3,turn:12,bet:12});
   }
   // Hold the observed bet fixed across all three hypothetical policies.
   function sensitivity(input){
@@ -254,7 +323,7 @@ const River = (() => {
     const {lead,mass,totalPrior}=model(input,true);
     return {lead,bySize:sizes.map((size,i)=>({size,probability:mass[i]/totalPrior}))};
   }
-  const testHooks=typeof module==="undefined"?{}:{test:{draw,missedFactor,removal}};
+  const testHooks=typeof module==="undefined"?{}:{test:{draw,missedFactor,removal,historyRows,btnAction}};
   return {...testHooks,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
