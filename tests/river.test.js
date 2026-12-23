@@ -75,8 +75,8 @@ console.log(moves,results,'ms median/p95',times[150],times[285]);
  const {cases,stable}=R.sensitivity(input);
  assert.equal(stable,false);
  assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
- assert.deepEqual(cases.map(c=>c.best),['fold','call','call']);
- assert.ok(Math.abs(cases[0].ev+1.49181460)<1e-7);
+ assert.deepEqual(cases.slice(0,3).map(c=>c.best),['fold','call','call']);
+ assert.ok(Math.abs(cases[0].ev+0.80865443)<1e-7);
  const lead=R.leadProbability(input);
  assert.ok(lead>0 && lead<1 && lead>R.leadProbability({...input,bluffScale:0.5}));
  assert.throws(()=>R.sensitivity({...input,bet:undefined}));
@@ -187,4 +187,34 @@ for(const m of ['check','lead','call','raise']) assert.ok(moves[m]>0);
  assert.equal(play(.99,.99,0,.999),null);
  assert.equal(play(0,.999),null);
  assert.equal(R.describe('raise',9),'BB чек, ты ставишь 3 ББ, BB рейз до 9 ББ, ты колл');
+}
+
+// Audit regression: a public pair must not make all pairs equivalent.
+{
+ const {streetInfo,profiles,leadChance,bbLikelihood,response}=R.test;
+ const board=[24,11,46,27]; // 8c 4s Kh 8s
+ const [low,over,boat]=[[0,1],[49,51],[44,45]].map(c=>streetInfo(board,c));
+ assert.deepEqual([low,over,boat].map(x=>[x.strong,x.monster]),[[false,false],[true,false],[true,true]]);
+ for(const g of Object.values(profiles)){
+   const chances=[low,over,boat].map(x=>leadChance(x,g,'check'));
+   assert.ok(chances[0]<chances[1] && chances[1]<chances[2]);
+   for(const info of [low,over,boat]){
+     assert.ok(leadChance(info,g,'check')>leadChance(info,g,'call'));
+     for(const move of ['check','call','lead','raise']){
+       const p=leadChance(info,g,move);
+       const r=response(info,g,false);
+       assert.ok(p>=0 && p<=1);
+       assert.equal(bbLikelihood(info,'lead',g,false,move),p);
+       assert.ok(Math.abs((1-p)*r.fold+['lead','call','raise'].reduce((sum,m)=>
+         sum+bbLikelihood(info,m,g,false,move),0)-1)<1e-12);
+     }
+   }
+ }
+ const aa={board:[...board,13],hero:[49,51],profile:'Осторожный',depth:200,
+   flop:3,flopMove:'call',turn:18,turnMove:'raise',bet:24};
+ const s=R.sensitivity(aa);
+ assert.ok(s.cases.slice(0,3).every(c=>c.best==='call'));
+ assert.equal(s.cases.find(c=>c.policy==='tight').best,'fold');
+ assert.equal(s.stable,false);
+ assert.equal(R.solve(R.build(aa)).ev,s.cases[1].ev);
 }

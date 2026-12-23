@@ -70,6 +70,12 @@ def audit(b, groups):
     action = pre[i+2][1]
     if action not in (4,6,8):
         return
+    if '--turn' in sys.argv:
+        checks = [(bb,5,0),(btn,5,0)]
+        if (size == 300 and pre[i+2] == (bb,6,200) and flop == checks
+                and turn and turn[0][0] == bb and turn[0][1] in (5,7) and len(board)>=4):
+            print(b[11], int(turn[0][1]==7), *board[:4])
+        return
     for label in ['all'] + (['3bb'] if size==300 else []):
         g = groups[b[11],label]
         g[{4:'fold',6:'call',8:'raise'}[action]] += 1
@@ -101,7 +107,7 @@ if __name__=='__main__':
             counts[b[11]]+=1
             if b[11] in (7,8):
                 audit(b,groups)
-    if "--boards" in sys.argv:
+    if "--boards" in sys.argv or "--turn" in sys.argv:
         sys.exit(0)
     print(sum(counts.values()),counts)
     for k,g in sorted(groups.items()):
