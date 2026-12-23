@@ -11,7 +11,7 @@ for(const [i,profile] of Object.keys(R.notes).entries()){
  near(s.turns.reduce((sum,r)=>sum+r.probability*r.ev,0),s.ev);
  near(s.turns.reduce((sum,r)=>sum+r.probability*r.equity,0),s.equity);
  near(s.hands.reduce((sum,h)=>sum+h.weight*h.equity,0),s.equity);
- assert.ok(T.grade(t,s.best).good);
+ assert.equal(T.grade(t,s.best).good,s.stable?true:null);
  assert.ok(s.turns.every(r=>r.ev>=-t.spot.bet-1e-8&&r.ev<=t.spot.pot+t.spot.stack+1e-8));
  if(!i){
    assert.deepEqual(T.replay(JSON.parse(t.id)),t);

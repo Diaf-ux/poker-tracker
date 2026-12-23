@@ -37,7 +37,7 @@
 <p id="range-info">Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=13"></script><script src="tasks.js?v=4"></script>
+</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=14"></script><script src="tasks.js?v=5"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -100,25 +100,32 @@ function seats(s){
       '<div><b>'+label+'</b><small>'+sub+'</small></div>'+dealer+'</div>';
   }).join('');
 }
-let worker;
+let worker,queued;
 function render(){
   worker?.terminate();
   worker=null;
   answered=false;
+  queued=null;
   el('lesson').hidden=flop;
   el('loading').hidden=!flop;
   if(!flop)return display(PokerTasks.create(mode,{profile:fixedProfile}));
   const fallback=()=>display(PokerTasks.create(mode,{profile:fixedProfile}));
   try{
-    const pending=worker=new Worker('flop-worker.js?v=2');
-    pending.onmessage=e=>{if(worker===pending)display(e.data)};
+    const pending=worker=new Worker('flop-worker.js?v=3');
+    pending.onmessage=e=>{
+      if(worker!==pending)return;
+      if(e.data.pending)return display(e.data);
+      worker.terminate();worker=null;
+      task=e.data;spot=task.spot;
+      el('loading').hidden=true;
+      if(queued)answer(queued);
+    };
     pending.onerror=()=>{if(worker===pending)fallback()};
     pending.postMessage({profile:fixedProfile});
   }catch{fallback()}
 }
 function display(nextTask){
-  worker?.terminate();
-  worker=null;
+  if(!nextTask.pending){worker?.terminate();worker=null;queued=null}
   el('lesson').hidden=false;
   el('loading').hidden=true;
   task=nextTask;
@@ -169,19 +176,36 @@ function display(nextTask){
 }
 function answer(choice){
   if(answered)return;
+  if(task.pending){
+    queued=choice;
+    el('raise').disabled=el('fold').disabled=el('call').disabled=true;
+    el('loading').hidden=false;
+    return;
+  }
   answered=true;
   const {pot,bet}=spot;
   const {hands,best,equity,threshold,ev}=task.solution;
   const {good,lossBB}=PokerTasks.grade(task,choice);
   if(good)score++;
-  marks[index]=good?'ok':'miss';progress();
+  marks[index]=good===null?'neutral':good?'ok':'miss';progress();
   el('raise').disabled=el('fold').disabled=el('call').disabled=true;
   const labels={raise:'Рейз',fold:'Фолд',call:'Колл'};
   el('result-title').textContent=(good?'Верно! ':'')+(best==='either'?
     task.solution.correct.map(a=>labels[a]).join(' и ')+' равноценны':labels[best]+' выгоднее');
-  el('result-text').textContent=(ordinary?'При вскрытии без новых ставок победа — ':'По модели BB твоя победа — ')+pct(task.solution.win)+', делёж — '+pct(task.solution.tie)+', поражение — '+pct(task.solution.loss)+'. '+
-    (good?'':'Потеря EV при твоём выборе — '+fmt(lossBB)+' ББ. ')+
-    (index===count-1?'Итог серии':'Верных решений')+' '+score+' из '+(index+1)+'.';
+  const graded=marks.filter(m=>m==='ok'||m==='miss').length;
+  let caveat='';
+  if(good===null){
+    const alt=task.solution.checks.find(c=>c.winners.join()!==task.solution.correct.join());
+    const reason={callOddsLow:'если BB реже коллирует рейз',callOddsHigh:'если BB чаще коллирует рейз',
+      airLow:'если BB реже ставит со слабыми руками',airHigh:'если BB чаще ставит со слабыми руками',
+      lowBluff:'если BB реже блефует',highBluff:'если BB чаще блефует',thinValue:'если BB чаще ставит со средними руками'};
+    el('result-title').textContent='Спорная раздача · без оценки';
+    const names=a=>a.map(x=>labels[x].toLowerCase()).join(' или ');
+    caveat='Базовая модель — '+names(task.solution.correct)+', '+(reason[alt.name]||'при другом диапазоне BB')+' — '+names(alt.winners)+'. ';
+  }
+  el('result-text').textContent=caveat+(ordinary?'При вскрытии без новых ставок победа — ':'По модели BB твоя победа — ')+pct(task.solution.win)+', делёж — '+pct(task.solution.tie)+', поражение — '+pct(task.solution.loss)+'. '+
+    (good!==false?'':'Потеря EV при твоём выборе — '+fmt(lossBB)+' ББ. ')+
+    (graded?'Верно '+score+' из '+graded+'.':'Пока нет оценённых решений.');
   el('threshold-label').textContent=ordinary?'Без новых ставок':'Нужно для колла';
   el('threshold').textContent=fmt(threshold*100)+'%';
   el('equity').textContent=fmt(equity*100)+'%';
@@ -220,12 +244,12 @@ function answer(choice){
       '<p>После чека BB — '+(r.afterCheck==='bet'?'ставка '+fmt(r.size)+' ББ':'чек')+'. '+r.bets.map(b=>'На ставку '+fmt(b.amount)+' ББ — '+(b.action==='call'?'колл':'фолд')+'.').join(' ')+'</p></details>';
     if(flop){
       el('explain').textContent='После колла · 47 тёрнов и диапазон BB';
-      el('rivers').innerHTML='<p>После колла в банке '+fmt(pot+2*bet)+' ББ. На тёрне возможны чек или ставка в полбанка. На ривере BB также может поставить банк. Все ставки ограничены стеком. Рейзов нет.</p>'+
+      el('rivers').innerHTML='<p>После колла в банке '+fmt(pot+2*bet)+' ББ. На тёрне BB может чекнуть или поставить от трети банка до банка. На ривере доступна также ставка в полтора банка. Все ставки ограничены стеком. Рейзов нет.</p>'+
         '<p>EV для каждой карты включает цену колла на флопе и игру на обеих следующих улицах. Эквити рассчитано до вскрытия без фолдов.</p>'+
         task.solution.turns.slice().sort((a,b)=>b.ev-a.ev).map(plan).join('');
       el('ev-math').textContent='Порог '+pct(threshold)+' применим только без будущих ставок. EV усреднён по 1 081 руке BB, 45 тёрнам и 44 риверам для каждой руки. Частоты действий заданы учебной моделью.';
     }else{
-    el('rivers').innerHTML='<p>После колла в банке '+fmt(pot+2*bet)+' ББ. BB может чекнуть или поставить полбанка либо банк в пределах стека. После его чека ты можешь чекнуть или поставить полбанка. Без рейзов.</p>'+
+    el('rivers').innerHTML='<p>После колла в банке '+fmt(pot+2*bet)+' ББ. BB может чекнуть или поставить от трети до полутора банков в пределах стека. После его чека ты можешь чекнуть или поставить полбанка. Без рейзов.</p>'+
       '<p>EV каждой карты учитывает цену колла на тёрне. Эквити показано до действий на ривере.</p>'+
       task.solution.rivers.slice().sort((a,b)=>b.ev-a.ev).map(plan).join('');
     el('ev-math').textContent='Порог '+pct(threshold)+' применим только без будущих ставок. Для решения усредняем EV по 46 картам с учётом их вероятностей и действий BB. Всего 45 540 исходов. Частоты действий заданы учебной моделью.';

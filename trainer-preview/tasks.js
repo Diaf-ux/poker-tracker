@@ -1,6 +1,6 @@
 // One decision per task. The serializable spec excludes all derived ranges.
 const PokerTasks=(engine=>{
-  const version=1, model='postflop-11';
+  const version=1, model='postflop-12';
   const modes=new Map([
     ['flop-bet',{street:'flop',type:'turn-continuation',deal:engine.generateFlop,restore:engine.flopBet}],
     ['river',{
@@ -41,13 +41,28 @@ const PokerTasks=(engine=>{
       }
       win=w/total;tie=t/total;
     }
-    const raise=engine.raisePlan(s,r);
+    const raise=engine.raisePlan(s,r,1,true);
     const evByAction={fold:0,call:ev};
     if(raise)evByAction.raise=raise.ev;
     const actions=Object.keys(evByAction);
     const values=Object.values(evByAction).sort((a,b)=>b-a);
     const correct=actions.filter(a=>values[0]-evByAction[a]<1e-10);
     const best=correct.length>1?'either':correct[0];
+    const checks=[];
+    function check(name,call,raised){
+      const values={fold:0,call};
+      if(raise)values.raise=raised;
+      if(!Object.values(values).every(Number.isFinite))throw Error('Missing scenario EV');
+      const top=Math.max(...Object.values(values));
+      checks.push({name,values,winners:actions.filter(a=>top-values[a]<1e-10)});
+    }
+    if(raise)raise.stress.forEach((v,i)=>check(i?'callOddsHigh':'callOddsLow',ev,v));
+    if(street==='river'){
+      for(const test of engine.sensitivity(s).cases)check(test.policy,test.ev,test.raise);
+    }else if(raise){
+      raise.rangeStress.forEach((v,i)=>check(['airLow','airHigh','lowBluff','highBluff'][i],r.cases[i+1],v));
+    }else r.cases.forEach((v,i)=>check('push'+i,v));
+    const stable=checks.every(c=>c.winners.length===correct.length&&correct.every(a=>c.winners.includes(a)));
     const gap=(values[0]-values[1])/(s.pot+2*s.bet);
     const difficulty=gap<.05?'hard':gap<.15?'medium':'easy';
     const tags=[street,'pot-odds',s.threeBet?'three-bet':'single-raised',
@@ -59,11 +74,11 @@ const PokerTasks=(engine=>{
     if(raise)tags.push('raise-option');
     return {id:JSON.stringify(spec),spec,street,type,difficulty,tags,actions,
       spot:{...spec,pot:s.pot,stack:s.stack,invested:s.invested,dead:s.dead},
-      solution:{best,equity,threshold,ev,evByAction,raise,correct,win,tie,loss:Math.max(0,1-win-tie),
+      solution:{best,equity,threshold,ev,evByAction,raise,correct,stable,checks,win,tie,loss:Math.max(0,1-win-tie),
         hands,rivers:r.rivers??[],turns:r.turns??[]}};
   }
-  function create(mode,{random=Math.random,profile}={}){
-    const s=adapter(mode).deal(random,profile);
+  function create(mode,{random=Math.random,profile,preview}={}){
+    const s=adapter(mode).deal(random,profile,mode==="flop-bet"?preview:undefined);
     return assemble(mode,s,s.solution??engine.solve(s));
   }
   function replay(spec){
@@ -76,7 +91,8 @@ const PokerTasks=(engine=>{
   }
   function grade(task,choice){
     if(!task.actions.includes(choice)) throw Error('Invalid action');
-    const {correct,evByAction}=task.solution;
+    const {correct,evByAction,stable}=task.solution;
+    if(!stable)return {taskId:task.id,choice,good:null,lossBB:0};
     const good=correct.includes(choice);
     const lossBB=good?0:Math.max(...Object.values(evByAction))-evByAction[choice];
     return {taskId:task.id,choice,good,lossBB};

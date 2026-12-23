@@ -1,2 +1,4 @@
-importScripts('river.js?v=13','tasks.js?v=4');
-onmessage=({data})=>postMessage(PokerTasks.create('flop-bet',{profile:data.profile}));
+importScripts('river.js?v=14','tasks.js?v=5');
+onmessage=({data})=>postMessage(PokerTasks.create('flop-bet',{
+  profile:data.profile,preview:task=>postMessage(task)
+}));

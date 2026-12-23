@@ -22,8 +22,8 @@ for(const profile of Object.keys(R.notes))for(const mode of ['turn-all-in','turn
   assert.equal(t.actions.includes('raise'),t.spot.bet<t.spot.stack);
   for(const a of t.actions){
     const result=T.grade(t,a);
-    assert.equal(result.good,s.evByAction[a]===max);
-    assert.equal(result.lossBB,max-s.evByAction[a]);
+    assert.equal(result.good,s.stable?s.evByAction[a]===max:null);
+    assert.equal(result.lossBB,s.stable?max-s.evByAction[a]:0);
   }
   assert.throws(()=>T.grade(t,'check'));
   assert.throws(()=>T.replay({...t.spec,model:'other'}));

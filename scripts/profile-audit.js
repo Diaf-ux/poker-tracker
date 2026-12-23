@@ -39,7 +39,7 @@ for(const profile of profiles){
  const r=t.solution.rivers.find(x=>x.card===input.board[4]);
  const x=R.build({...input,profile,turn:2.5,turnMove:'lead',bet:10});
  const q=R.solve(x);
- console.log('same line',profile,r.bets.at(-1).action,q.best,pct(q.equity));
+ console.log('same line',profile,r.bets.find(b=>b.amount===10).action,q.best,pct(q.equity));
 }
 // Fixed HU line, both sizes fit. Test every river, ignoring hero raises in both modes.
 let seed=2212;
@@ -52,7 +52,7 @@ for(let i=0;i<10;i++){
  const turns=profiles.map(profile=>R.turnBet({...input,profile,hero,board,bet:2.5}).solution);
  for(const card of pool)profiles.forEach((profile,j)=>{
    const plan=turns[j].rivers.find(x=>x.card===card);
-   for(const b of plan.bets){
+   for(const b of plan.bets.filter(b=>[5,10].includes(b.amount))){
      const x=R.build({...input,profile,hero,board:[...board,card],turn:2.5,turnMove:'lead',bet:b.amount});
      const q=R.solve(x),d=differences[j];
      d[0]++;
@@ -61,6 +61,7 @@ for(let i=0;i<10;i++){
  });
 }
 console.log('comparisons / turn predicts call only / river calls only',differences);
+A.ok(differences.every(([n,a,b])=>n===920&&a===0&&b===0));
 for(const profile of profiles){
  let flips=0,raises=0;
  for(let i=0;i<20;i++){

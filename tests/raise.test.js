@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),T=require('../trainer-preview/tasks'),R=require('../trainer-preview/river');
 const near=(x,y)=>assert.ok(Math.abs(x-y)<1e-8,x+' != '+y);
-const common={version:1,model:'postflop-11',profile:'Маньяк',position:'HJ',depth:200,open:3,threeBet:false,
+const common={version:1,model:'postflop-12',profile:'Маньяк',position:'HJ',depth:200,open:3,threeBet:false,
  hero:[9,11],board:[29,45,7,23,6],flop:0,flopMove:'check',turn:0,turnMove:'check',bet:2.17,mode:'river'};
 function inspect(spec){
  const t=T.replay(spec),s=t.solution,r=s.raise,p=t.spot;
@@ -8,7 +8,7 @@ function inspect(spec){
  assert.ok(r.fold>=0&&r.fold<=1&&r.equity>=0&&r.equity<=1);
  near(r.ev,r.fold*(p.pot+p.bet)+(1-r.fold)*r.called);
  if(r.to===p.stack||t.street==='river')near(r.called,r.equity*(p.pot+2*r.to)-r.to);
- for(const a of t.actions)near(T.grade(t,a).lossBB,Math.max(...Object.values(s.evByAction))-s.evByAction[a]);
+ for(const a of t.actions)near(T.grade(t,a).lossBB,s.stable?Math.max(...Object.values(s.evByAction))-s.evByAction[a]:0);
  return s;
 }
 const bluff=inspect(common);

@@ -2,13 +2,13 @@ const assert=require('node:assert/strict'),R=require('../trainer-preview/river.j
 const near=(x,y)=>assert.ok(Math.abs(x-y)<1e-8,x+' != '+y);
 const style=R.test.profiles.Регуляр;
 // A split of private hands with identical betting frequencies. The caller
-// cannot fold just the losing half. With 20% wins both bet sizes are folds.
+// cannot fold just the losing half. At 20% only the rounded 3.33 bet is below break-even.
 for(const stack of [0,4,50]){
  const b=R.test.riverBranches(10,stack,style,1);
- b.add(.2,.8,1,false);b.add(.8,.8,0,false);
+ b.add(.2,.8,1,0);b.add(.8,.8,0,0);
  const v=b.finish(1);
  if(stack===0){near(v.value,2);near(v.check,1);assert.equal(v.bets.length,0);}
- if(stack===50)assert.ok(v.bets.every(x=>x.action==='fold'));
+ if(stack===50)assert.ok(v.bets.every(x=>x.action===(x.amount<10/3?"call":"fold")));
  if(stack===4)assert.equal(v.bets.length,1);
 }
 let seed=121;
