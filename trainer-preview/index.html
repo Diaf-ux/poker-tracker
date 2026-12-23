@@ -34,7 +34,7 @@
 <p id="range-info">Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></main><script src="river.js?v=10"></script>
+</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></main><script src="river.js?v=10"></script><script src="tasks.js?v=1"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -76,7 +76,7 @@ el('new-series').onclick=()=>{
   el('opponent-settings').open=false;
   restart();
 };
-let index=0,score=0,answered=false,spot;
+let index=0,score=0,answered=false,spot,task;
 const marks=[];
 function progress(){
   el('progress').innerHTML=Array.from({length:count},(_,i)=>
@@ -98,7 +98,8 @@ function seats(s){
   }).join('');
 }
 function render(){
-  spot=turnMode?River.generateTurn(Math.random,fixedProfile):River.generate(Math.random,undefined,fixedProfile);
+  task=PokerTasks.create(turnMode?'turn-all-in':'river',{profile:fixedProfile});
+  spot=task.spot;
   el('opponent-name').textContent=spot.profile+(fixedProfile?' · вся серия':'');
   el('opponent-note').textContent=River.notes[spot.profile];
   const {board,hero,profile,bet,pot}=spot;
@@ -129,7 +130,7 @@ function render(){
   ].map(([street,text])=>'<div><b>'+street+'</b><span>'+text+'</span></div>').join('');
   el('range-info').textContent=(turnMode?'46 неизвестных карт, 1 035 рук BB на тёрне.':'45 неизвестных карт, 990 рук BB на ривере.')+' Проценты показывают вес группы в учебной модели.';
   el('foot').textContent=turnMode?'Без рейка · После колла учитываем все риверы без ставок':'Без рейка · После колла сразу вскрытие';
-  el('range').innerHTML=breakdown((spot.solution||River.solve(spot)).hands,false);
+  el('range').innerHTML=breakdown(task.solution.hands,false);
   el('range').parentElement.open=false;
   el('call').textContent='Колл · '+fmt(bet)+' ББ';
   el('fold').disabled=el('call').disabled=false;
@@ -139,16 +140,14 @@ function answer(choice){
   if(answered)return;
   answered=true;
   const {pot,bet}=spot;
-  const {hands,best,equity,threshold,ev}=spot.solution||River.solve(spot);
-  const good=best==='either'||best===choice;
+  const {hands,best,equity,threshold,ev}=task.solution;
+  const {good,lossBB}=PokerTasks.grade(task,choice);
   if(good)score++;
   marks[index]=good?'ok':'miss';progress();
   el('fold').disabled=el('call').disabled=true;
-  const total=hands.reduce((s,h)=>s+h.weight,0);
-  const share=o=>turnMode?(o===1?spot.solution.win:o===0?spot.solution.tie:1-spot.solution.win-spot.solution.tie):hands.filter(h=>h.outcome===o).reduce((s,h)=>s+h.weight,0)/total;
   el('result-title').textContent=best==='either'?'Оба действия равноценны':(good?'Верно! ':'')+(best==='call'?'Колл выгоднее':'Фолд выгоднее');
-  el('result-text').textContent='По модели BB твоя победа — '+pct(share(1))+', делёж — '+pct(share(0))+', поражение — '+pct(share(-1))+'. '+
-    (good?'':'Потеря EV при твоём выборе — '+fmt(Math.abs(ev))+' ББ. ')+
+  el('result-text').textContent='По модели BB твоя победа — '+pct(task.solution.win)+', делёж — '+pct(task.solution.tie)+', поражение — '+pct(task.solution.loss)+'. '+
+    (good?'':'Потеря EV при твоём выборе — '+fmt(lossBB)+' ББ. ')+
     (index===count-1?'Итог серии':'Верных решений')+' '+score+' из '+(index+1)+'.';
   el('threshold').textContent=fmt(threshold*100)+'%';
   el('equity').textContent=fmt(equity*100)+'%';
@@ -158,7 +157,7 @@ function answer(choice){
   el('rivers').innerHTML='';
   if(turnMode){
     el('math').textContent+=' Учтены 1 035 рук BB × 44 ривера = 45 540 исходов с весами.';
-    const sorted=spot.solution.rivers.slice().sort((a,b)=>b.equity-a.equity);
+    const sorted=task.solution.rivers.slice().sort((a,b)=>b.equity-a.equity);
     el('rivers').innerHTML='<p>Твоё эквити, если выйдет эта карта. Руки BB с ней исключены.</p><div class="river-grid">'+
       sorted.map(r=>'<span>'+hand([r.card])+' <b>'+pct(r.equity)+'</b></span>').join('')+'</div>';
   }

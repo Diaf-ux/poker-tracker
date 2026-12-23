@@ -1,0 +1,73 @@
+// One decision per task. The serializable spec excludes all derived ranges.
+const PokerTasks=(engine=>{
+  const version=1, model='river-10';
+  const modes=new Map([
+    ['river',{
+      street:'river',type:'river-call',
+      deal:(random,profile)=>engine.generate(random,undefined,profile),
+      restore:spec=>engine.build(spec)
+    }],
+    ['turn-all-in',{
+      street:'turn',type:'all-in-equity',
+      deal:(random,profile)=>engine.generateTurn(random,profile),
+      restore:spec=>engine.turnAllIn(spec)
+    }]
+  ]);
+  function adapter(mode){
+    if(!modes.has(mode)) throw Error('Unsupported task mode');
+    return modes.get(mode);
+  }
+  function specFor(mode,s){
+    return {version,model,mode,profile:s.profile,position:s.position,depth:s.depth,
+      open:s.open,threeBet:s.threeBet,hero:s.hero.slice(),board:s.board.slice(),
+      flop:s.flop,flopMove:s.flopMove,turn:s.turn??null,turnMove:s.turnMove??null,bet:s.bet};
+  }
+  function assemble(mode,s,r){
+    const {street,type}=adapter(mode), spec=specFor(mode,s);
+    const {hands,best,equity,threshold,ev}=r;
+    let win=r.win,tie=r.tie;
+    if(win===undefined){
+      let w=0,t=0,total=0;
+      for(const h of hands){
+        total+=h.weight;
+        if(h.outcome===1)w+=h.weight;
+        if(h.outcome===0)t+=h.weight;
+      }
+      win=w/total;tie=t/total;
+    }
+    const gap=Math.abs(equity-threshold);
+    const difficulty=gap<.05?'hard':gap<.15?'medium':'easy';
+    const tags=[street,'pot-odds',s.threeBet?'three-bet':'single-raised',
+      s.position==='HU'?'heads-up':'six-max'];
+    if(s.bet===s.stack)tags.push('all-in');
+    if([s.flopMove,s.turnMove].includes('raise'))tags.push('check-raise');
+    if(new Set(s.board.map(c=>c>>2)).size<s.board.length)tags.push('paired-board');
+    const actions=['fold','call'];
+    return {id:JSON.stringify(spec),spec,street,type,difficulty,tags,actions,
+      spot:{...spec,pot:s.pot,stack:s.stack,invested:s.invested,dead:s.dead},
+      solution:{best,equity,threshold,ev,evByAction:{fold:0,call:ev},
+        correct:best==='either'?actions.slice():[best],win,tie,loss:Math.max(0,1-win-tie),
+        hands,rivers:r.rivers??[]}};
+  }
+  function create(mode,{random=Math.random,profile}={}){
+    const s=adapter(mode).deal(random,profile);
+    return assemble(mode,s,s.solution??engine.solve(s));
+  }
+  function replay(spec){
+    if(spec.version!==version||spec.model!==model||!Number.isFinite(spec.bet))
+      throw Error('Incompatible task');
+    const a=adapter(spec.mode);
+    const s=a.restore(spec);
+    if(s.bet!==spec.bet)throw Error('Invalid call amount');
+    return assemble(spec.mode,s,s.solution??engine.solve(s));
+  }
+  function grade(task,choice){
+    if(!task.actions.includes(choice)) throw Error('Invalid action');
+    const {correct,evByAction}=task.solution;
+    const good=correct.includes(choice);
+    const lossBB=good?0:Math.max(...Object.values(evByAction))-evByAction[choice];
+    return {taskId:task.id,choice,good,lossBB};
+  }
+  return {create,replay,grade};
+})(typeof module==='undefined'?River:require('./river.js'));
+if(typeof module!=='undefined')module.exports=PokerTasks;
