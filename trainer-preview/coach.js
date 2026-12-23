@@ -87,6 +87,47 @@ const PokerCoach=(engine=>{
     if(r.equity<s.equity-.05)return 'Когда BB уравнивает твой рейз, твоя доля банка при вскрытии падает с '+pct(s.equity)+' до '+pct(r.equity)+'.';
     return 'С учётом ответов BB рейз в среднем приносит на '+bb(s.evByAction[s.best]-r.ev)+' меньше, чем '+names[s.best]+'.';
   }
+  function lesson(task){
+    const {solution:s,spot:p,street}=task,r=s.raise;
+    if(street==='river'&&r&&s.best==='raise'&&r.nonFold<0&&r.foldExample){
+      return 'Смысл блефа — выбить руку сильнее твоей. Например, '+r.foldExample.map(face).join(' ')+
+        ' тебя бьёт, но в модели чаще сдаётся на рейз.';
+    }
+    if(street==='river'&&r&&r.reraise?.action==='fold'&&r.reraise.probability>.12&&s.best!=='raise'){
+      return 'Если BB повысит снова, выгоднее сбросить. К этому моменту ты уже вложишь '+bb(r.to)+'.';
+    }
+    if(street!=='river'&&p.stack>p.bet){
+      const cards=street==='flop'?s.turns:s.rivers;
+      const line=cards.find(c=>c.afterCheck==='bet'&&c.bets.some(b=>b.action==='fold'));
+      if(line){
+        const bet=line.bets.find(b=>b.action==='fold');
+        return 'После колла у тебя последнее слово. Если выйдет '+face(line.card)+', после чека BB можно поставить, а на ставку '+bb(bet.amount)+' лучше сбросить.';
+      }
+    }
+    if(street==='river'&&p.profile==='Телефон'&&s.best==='fold'&&p.bet>=p.pot)
+      return '«Телефон» часто платит за просмотр карт, но редко блефует. Его крупная ставка в этой модели заслуживает доверия.';
+    return '';
+  }
+  function blocker(task){
+    const {hero,board}=task.spot;
+    if(board.length!==5)return '';
+    const mine=engine.rank([...hero,...board]);
+    const groups=new Map();
+    for(let a=0;a<52;a++)if(!board.includes(a))
+      for(let b=a+1;b<52;b++)if(!board.includes(b)){
+        const value=engine.rank([...board,a,b]);
+        if(value<=mine)continue;
+        const key=engine.label(value);
+        let row=groups.get(key);
+        if(!row){row={name:key,all:0,blocked:0};groups.set(key,row)}
+        row.all++;
+        if(hero.includes(a)||hero.includes(b))row.blocked++;
+      }
+    const row=[...groups.values()].sort((a,b)=>b.blocked-a.blocked)[0];
+    if(!row?.blocked)return '';
+    return 'Блокеры — твои карты, которые соперник уже не получит. Для комбинации «'+row.name+
+      '» сильнее твоей они исключают '+row.blocked+' из '+row.all+' возможных рук. Это подсчёт карт без учёта ставок.';
+  }
   function explain(task,choice){
     const s=task.solution;
     const tips=[boardTip(task)];
@@ -104,8 +145,10 @@ const PokerCoach=(engine=>{
       if(s.best==='raise'&&choice==='call'&&s.ev>0)tips[1]='Колл тоже в плюсе, но рейз в среднем приносит ещё '+bb(s.raise.ev-s.ev)+'.';
       if(s.raise&&(choice==='raise'||s.best==='raise'))tips.push(raiseTip(s));
     }
+    const extra=lesson(task);
+    if(extra&&tips.length<3&&!tips[1].includes('редко блефует')&&!tips[1].includes('Ты в позиции'))tips.push(extra);
     return tips;
   }
-  return {explain};
+  return {explain,blocker};
 })(typeof module==='undefined'?River:require('./river.js'));
 if(typeof module!=='undefined')module.exports=PokerCoach;

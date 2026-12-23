@@ -402,6 +402,8 @@ const River = (() => {
     const audit=['auditBase','auditThin','auditTight'].includes(policy);
     const style=audit && profile!=='Телефон' ? auditStyle(profiles[profile]) : profiles[profile];
     const blocker=removal(rows);
+    // A replay at 75% substitutes the 2/3 slot without changing generated lessons.
+    const threeQuarter=options.bet===betAmount(pot,.75)&&options.bet<=stack;
     let totalPrior=0;
     const range=[], mass=sizes.map(()=>0),limit=sizes.filter(x=>betAmount(pot,x)<=stack).length;
     for(let start=0,end;start<rows.length;start=end){
@@ -418,7 +420,7 @@ const River = (() => {
         const bluff=riverBluff(rows[k],end===rows.length,strength,blocker,style);
         const odds=new Float64Array(5);
         const norm=riverOdds(odds,equity,bluff*bluffScale,style,limit,
-          policy==='thinValue'||policy==='auditThin',!flop&&!turn&&(!p.threeBet||audit||policy==='oldSizing'),madePair(rows[k].value,boardRank));
+          policy==='thinValue'||policy==='auditThin',!flop&&!turn&&(!p.threeBet||audit||policy==='oldSizing'),madePair(rows[k].value,boardRank),threeQuarter);
         const weights=odds.map((x,i)=>{
           const w=prior*x/norm;
           mass[i]+=w;
@@ -432,12 +434,14 @@ const River = (() => {
   function build(input,random=Math.random,policy){
     const {p,stack,pot,mass,range}=model(input,false,policy);
     let i=sizes.findIndex(s=>Math.abs(betAmount(pot,s)-input.bet)<1e-8);
+    const custom=input.bet===betAmount(pot,.75)&&input.bet<=stack;
+    if(custom)i=2;
     if(input.bet===undefined){
       let ticket=random()*mass.reduce((a,b)=>a+b,0);
       i=mass.findIndex(m=>(ticket-=m)<=0);
     }
     if(i<0 || !mass[i]) throw Error('Unsupported sizing');
-    return {...input,...p,pot,stack,bet:betAmount(pot,sizes[i]),range:range.map(({cards,weights,equity,nuts})=>({cards:cards.slice(),equity,nuts,weight:weights[i]/mass[i]}))};
+    return {...input,...p,pot,stack,bet:custom?input.bet:betAmount(pot,sizes[i]),range:range.map(({cards,weights,equity,nuts})=>({cards:cards.slice(),equity,nuts,weight:weights[i]/mass[i]}))};
   }
   // Same board, line and bet. Also replay combinations from the prior audit:
   // old turn and sizing with old classes, thinner value or tighter classes.
@@ -578,10 +582,10 @@ const River = (() => {
       blocker(a,b,strength,row.weight);
   }
   const polarities=sizes.map(x=>(x-1/3)/(1.5-1/3));
-  function riverOdds(out,equity,bluff,style,limit,thin=false,adjust=false,privatePair=false){
+  function riverOdds(out,equity,bluff,style,limit,thin=false,adjust=false,privatePair=false,threeQuarter=false){
     let sum=0,scaled=0;
     for(let i=0;i<limit;i++){
-      const polar=polarities[i];
+      const polar=threeQuarter&&i===2?(.75-1/3)/(1.5-1/3):polarities[i];
       const value=Math.max(.001,equity)**(thin?3+6*polar:4+10*polar)*(.65+polar);
       const thinBet=privatePair?(style.overplay||0)*equity*(1-equity)*(1-.8*polar):0;
       out[i]=(value*style.river.value+thinBet+bluff*(1-.45*polar))*(1+polar*(style.river.large-1));
@@ -640,6 +644,11 @@ const River = (() => {
   const earlySizes=[1/3,.5,2/3,1];
   function sizingWeight(info,pot,stack,amount){
     const weights=info.strong?[1,2,3,4]:info.improving?[2,3,3,2]:info.connects?[4,3,2,1]:[3,2,2,3];
+    if(amount===betAmount(pot,.75)){
+      // Interpolate the likelihood between 2/3 and pot.
+      weights[2]=.75*weights[2]+.25*weights[3];
+      amount=betAmount(pot,2/3);
+    }
     let sum=0,chosen=0;
     for(let i=0;i<weights.length;i++){
       const n=betAmount(pot,earlySizes[i]);
@@ -662,6 +671,7 @@ const River = (() => {
     const calls=new Map(),won=pot+bet;
     // Variants share public cards, never a hidden-hand-dependent hero decision.
     const scenarios=[[1,1,1],[.5,1,1],[2,1,1],[1,.5,1],[1,1.5,1],[1,1,.5],[1,1,2]];
+    let betterFolds=0,example=null;
     const stats=scenarios.slice(0,batch?7:1).map(()=>({sum:0,call:0,share:0,back:0,backShare:0}));
     for(const h of result.hands){
       let base,weak=false,value,bluff;
@@ -687,6 +697,11 @@ const River = (() => {
         const [c,a,r]=scenarios[i],v=stats[i],w=h.weight*(weak?a:1);
         const rr=pressure*r/(1+pressure*r);
         const call=(1-rr)*smooth*responseScale(smooth,c);
+        if(i===0&&river&&h.outcome<0){
+          const chance=Math.max(0,1-rr-call),mass=chance*h.weight;
+          betterFolds+=mass;
+          if(chance>=.5&&(!example||mass>example.mass))example={cards:h.cards, mass};
+        }
         weights.push(call);
         v.sum+=w;v.call+=w*call;v.share+=w*call*equity;
         v.back+=w*rr;v.backShare+=w*rr*equity;
@@ -708,6 +723,10 @@ const River = (() => {
           action:callEV>=-to?'call':'fold',ev:response}:null};
     }
     const plans=stats.map(evaluateBranch),plan=plans[0];
+    if(river){
+      plan.betterFolds=betterFolds/stats[0].sum;
+      plan.foldExample=example?.cards??null;
+    }
     if(batch){
       plan.stress=[plans[1].ev,plans[2].ev];
       plan.reStress=plan.reraise?[plans[5].ev,plans[6].ev]:[];
@@ -724,7 +743,7 @@ const River = (() => {
     check(board,4);check(hero,2);check([...board,...hero],6);
     const p=preflop(input),style=profiles[profile],pot=p.base+2*flop,stack=p.depth-p.invested-flop;
     if(!Object.hasOwn(profiles,profile)||!validMove(flopMove,flop,p.base,false)||
-       !earlySizes.some(x=>betAmount(pot,x)===bet)||bet>=stack) throw Error('Invalid turn bet');
+       ![...earlySizes,.75].some(x=>betAmount(pot,x)===bet)||bet>=stack) throw Error('Invalid turn bet');
     const paid=raise?.to??bet,after=pot+2*paid,remaining=stack-paid;
     const free=deck.filter(c=>!board.includes(c)),first=board.slice(0,3);
     const rows=[],hands=[],rivers=[],cache=new Int32Array(52**3);
@@ -838,7 +857,7 @@ const River = (() => {
     const {board,hero,profile,bet}=input;
     check(board,3);check(hero,2);check([...board,...hero],5);
     const p=preflop(input),style=profiles[profile],pot=p.base,stack=p.depth-p.invested;
-    if(!Object.hasOwn(profiles,profile)||!earlySizes.some(x=>betAmount(pot,x)===bet)||bet>=stack)throw Error('Invalid flop');
+    if(!Object.hasOwn(profiles,profile)||![...earlySizes,.75].some(x=>betAmount(pot,x)===bet)||bet>=stack)throw Error('Invalid flop');
     const paid=raise?.to??bet,bank=pot+2*paid,left=stack-paid,size=Math.min(bank/2,left);
     const free=deck.filter(c=>!board.includes(c)),live=free.filter(c=>!hero.includes(c));
     const rows=[],hands=[],turns=[];
