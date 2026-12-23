@@ -91,18 +91,49 @@ const River = (() => {
     return ['Старшая карта','Пара','Две пары','Тройка','Стрит','Флеш','Фулл-хаус','Каре','Стрит-флеш'][c]+
       ([4,8].includes(c)?' до '+high.replace('T','10'):'');
   }
-  function draw(cards){
-    const rs=new Set(cards.map(c=>c>>2));
-    if(rs.has(12)) rs.add(-1);
+  // Rank masks: bit 0 is deuce, bit 12 ace. Include the wheel separately.
+  const runs=[0x100f,...Array.from({length:9},(_,i)=>31<<i)];
+  function draw(street,cards){
+    let boardMask=0;
     const suits=[0,0,0,0];
-    for(const c of cards) suits[c%4]++;
-    if(suits.includes(4)) return true;
-    for(let i=-1;i<=8;i++){
-      let hits=0;
-      for(let j=i;j<i+5;j++) hits+=Number(rs.has(j));
-      if(hits===4) return true;
+    for(const c of street){boardMask|=1<<(c>>2);suits[c%4]++;}
+    let mask=boardMask,flush=false;
+    for(const c of cards){mask|=1<<(c>>2);suits[c%4]++;}
+    for(const c of cards) if(suits[c%4]===4) flush=true;
+    let outs=0;
+    for(const run of runs){
+      const missing=run & ~mask;
+      if(!missing){outs=0;break;} // already a straight
+      if(!(missing & (missing-1)) && (run & mask & ~boardMask)) outs|=missing;
     }
-    return false;
+    return {flush,straight:!!outs,multiple:!!(outs & (outs-1))};
+  }
+  function missedFactor(d,made){
+    if(made>=4) return 0;
+    if(d.flush && d.straight) return .24;
+    if(d.flush || d.multiple) return .22;
+    return d.straight ? .12 : .045;
+  }
+  // Proxy BTN distribution: all legal hands before BB removal. Use tied
+  // groups as a whole. Count each removed combo once even if both cards match.
+  function removal(rows){
+    const high=new Uint16Array(52),low=new Uint16Array(52);
+    let strong=0,weak=0;
+    for(let i=0,j;i<rows.length;i=j){
+      j=i+1;
+      while(j<rows.length && rows[j].value===rows[i].value) j++;
+      const pct=(i+j)/(2*rows.length);
+      const bucket=pct>=.8?high:pct<=.3?low:null;
+      if(!bucket) continue;
+      if(bucket===high) strong+=j-i; else weak+=j-i;
+      for(let k=i;k<j;k++) for(const c of rows[k].cards) bucket[c]++;
+    }
+    return (a,b,pct)=>{
+      if(!strong || !weak) return 1;
+      const blockedStrong=(high[a]+high[b]-Number(pct>=.8))/strong;
+      const blockedWeak=(low[a]+low[b]-Number(pct<=.3))/weak;
+      return Math.max(.65,Math.min(1.35,1+2*(blockedStrong-blockedWeak)));
+    };
   }
   // BTN opens to 3, BB calls. Each street BB checks, then calls or sees a check back.
   function model({hero,board,profile,flop,turn,bluffScale=1},publicOnly=false){
@@ -120,6 +151,7 @@ const River = (() => {
       rows.push({cards,value:rank([...board,...cards])});
     }
     rows.sort((a,b)=>a.value-b.value);
+    const blocker=removal(rows);
     let totalPrior=0;
     const range=[], mass=sizes.map(()=>0);
     for(let start=0,end;start<rows.length;start=end){
@@ -131,23 +163,27 @@ const River = (() => {
         if(hero.includes(a)||hero.includes(b))continue;
         const hi=b>>2,lo=a>>2;
         let prior=callWeight(profile,a,b);
-        let hadDraw=false;
+        let turnDraw;
         for(const [n,amount] of [[3,flop],[4,turn]]){
           const street=board.slice(0,n), holding=[...street,...cards];
           const made=category(rank(holding));
-          const improving=draw(holding);
-          hadDraw ||= improving;
+          const d=draw(street,cards);
+          const improving=made<4 && (d.flush||d.straight);
+          if(n===4) turnDraw=d;
           const connects=hi===lo||street.some(c=>cards.some(x=>(x>>2)===(c>>2)));
           const strong=made>=2 && (connects||made>=4);
           prior*=strong?0.75:0.95; // check
           if(amount) prior*=strong?0.7:connects?0.76:improving?0.58:0.035*aggression;
         }
         totalPrior+=prior;
+        const made=category(rows[k].value);
+        const bluffBase=rows[k].value===rows.at(-1).value ? 0 :
+          Math.pow(1-strength,3)*aggression*missedFactor(turnDraw,made)*blocker(a,b,strength);
         // Relative likelihoods for each bet versus checking (weight 1).
         const odds=sizes.map(size=>{
           const polar=(size-1/3)/(1.5-1/3);
           const value=Math.pow(strength,4+10*polar)*(0.65+polar);
-          const bluff=Math.pow(1-strength,3)*aggression*(hadDraw?0.22:0.045)*(1-0.45*polar);
+          const bluff=bluffBase*(1-0.45*polar);
           return value+bluff*bluffScale;
         });
         const sum=odds.reduce((a,b)=>a+b,0);
@@ -218,7 +254,8 @@ const River = (() => {
     const {lead,mass,totalPrior}=model(input,true);
     return {lead,bySize:sizes.map((size,i)=>({size,probability:mass[i]/totalPrior}))};
   }
-  return {publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  const testHooks=typeof module==="undefined"?{}:{test:{draw,missedFactor,removal}};
+  return {...testHooks,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 

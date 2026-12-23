@@ -74,7 +74,7 @@ console.log(results,'ms median/p95',times[150],times[285]);
  assert.equal(stable,false);
  assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
  assert.deepEqual(cases.map(c=>c.best),['fold','call','call']);
- assert.ok(Math.abs(cases[0].ev+0.32587148)<1e-7);
+ assert.ok(Math.abs(cases[0].ev+0.92557134)<1e-7);
  const lead=R.leadProbability(input);
  assert.ok(lead>0 && lead<1 && lead>R.leadProbability({...input,bluffScale:0.5}));
  assert.throws(()=>R.sensitivity({...input,bet:undefined}));
@@ -96,4 +96,38 @@ console.log(results,'ms median/p95',times[150],times[285]);
  assert.ok(bySize[2].probability>bySize[1].probability);
  const fallback=R.generate(()=>0);
  assert.ok(R.sensitivity(fallback).stable);
+}
+
+{
+ const {draw,missedFactor,removal}=R.test;
+ const ids=s=>s.split(' ').map(x=>'23456789TJQKA'.indexOf(x[0])*4+'cdhs'.indexOf(x[1]));
+ const d=(s,c)=>draw(ids(s),ids(c));
+ const none={flush:false,straight:false,multiple:false};
+ assert.deepEqual(d('5s 6h 7d 8c','As Qh'),none); // board only
+ assert.deepEqual(d('5s 6h 7d 8c','5d 6d'),none); // duplicated ranks
+ assert.deepEqual(d('5s 6s 7s 8s','Ah Qh'),none);
+ assert.deepEqual(d('5s 6h 7d 2c','8s 9h'),none); // made
+ assert.deepEqual(d('As 2h 3d Kc','5s 9h'),{...none,straight:true});
+ assert.ok(d('5s 6h 7d Kc','8s 2h').multiple);
+ const combo=d('5s 6s 7d Kc','8s 2s');
+ assert.ok(combo.flush && combo.multiple);
+ assert.ok(missedFactor(combo,0)>missedFactor(none,0));
+ for(let made=4;made<=8;made++) assert.equal(missedFactor(combo,made),0);
+ // Compare the index with a direct scan of all candidate BTN hands.
+ const board=ids('2s 5s 9s Jd Kc'), rows=[];
+ for(let a=0;a<52;a++) for(let b=a+1;b<52;b++){
+   if(!board.includes(a)&&!board.includes(b))rows.push({cards:[a,b],value:R.rank([...board,a,b])});
+ }
+ rows.sort((a,b)=>a.value-b.value);
+ const factor=removal(rows);
+ const pct=rows.map(({value})=>rows.reduce((n,r)=>n+(r.value<value?1:r.value===value ? .5 : 0),0)/rows.length);
+ const high=rows.filter((_,i)=>pct[i]>=.8),low=rows.filter((_,i)=>pct[i]<=.3);
+ const factors=rows.map(({cards},i)=>{
+   const share=group=>group.filter(r=>r.cards.some(c=>cards.includes(c))).length/group.length;
+   const expected=Math.max(.65,Math.min(1.35,1+2*(share(high)-share(low))));
+   const actual=factor(...cards,pct[i]);
+   assert.ok(Math.abs(actual-expected)<1e-12);
+   return actual;
+ });
+ assert.ok(Math.min(...factors)<1 && Math.max(...factors)>1);
 }
