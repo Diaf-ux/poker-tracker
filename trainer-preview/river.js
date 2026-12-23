@@ -88,8 +88,10 @@ const River = (() => {
     return false;
   }
   // BTN opens to 3, BB calls. Each street BB checks, then calls or sees a check back.
-  function model({hero,board,profile,flop,turn,bluffScale=1}){
-    check(hero,2);check(board,5);check([...hero,...board],7);
+  function model({hero,board,profile,flop,turn,bluffScale=1},publicOnly=false){
+    check(board,5);
+    if(publicOnly) hero=[];
+    else {check(hero,2);check([...hero,...board],7);}
     if(!Number.isFinite(bluffScale)||bluffScale<0||bluffScale>10) throw Error("Invalid bluff scale");
     const aggression=profiles[profile];
     if(!aggression || ![0,3].includes(flop)||![0,3+flop,6+2*flop].includes(turn)) throw Error('Invalid line');
@@ -143,7 +145,7 @@ const River = (() => {
         range.push({cards,weights});
       }
     }
-    return {pot,mass,range,lead:mass.reduce((sum,m)=>sum+m,0)/totalPrior};
+    return {pot,mass,range,totalPrior,lead:mass.reduce((sum,m)=>sum+m,0)/totalPrior};
   }
   function build(input,random=Math.random){
     const {pot,mass,range}=model(input);
@@ -183,7 +185,13 @@ const River = (() => {
     return {cases,stable:cases.every(c=>c.best===cases[1].best)};
   }
   const leadProbability=input=>model(input).lead;
-  return {face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  // Historical logs often omit folded cards. Average over all legal BB holdings
+  // with the model priors, without conditioning on selectively revealed BTN cards.
+  function publicForecast(input){
+    const {lead,mass,totalPrior}=model(input,true);
+    return {lead,bySize:sizes.map((size,i)=>({size,probability:mass[i]/totalPrior}))};
+  }
+  return {publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 

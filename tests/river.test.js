@@ -79,3 +79,11 @@ console.log(results,'ms median/p95',times[150],times[285]);
  assert.throws(()=>R.sensitivity({...input,bet:undefined}));
  assert.throws(()=>R.build({...input,bluffScale:-1}));
 }
+{
+ const args={board:[36,8,45,11,37],profile:'Регуляр',flop:0,turn:0};
+ const forecast=R.publicForecast(args);
+ assert.deepEqual(forecast,R.publicForecast({...args,hero:[25,50]}));
+ assert.ok(forecast.lead>0 && forecast.lead<1);
+ assert.ok(Math.abs(forecast.bySize.reduce((s,x)=>s+x.probability,0)-forecast.lead)<1e-12);
+ assert.throws(()=>R.build(args));
+}
