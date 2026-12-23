@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a1114"><title>Покерный тренажёр</title>
-<link rel="stylesheet" href="table.css?v=5"></head>
+<link rel="stylesheet" href="table.css?v=6"></head>
 <body><main class="app">
 <header><div class="brand"><i>♠</i> POKER TRAINER</div><div id="counter"></div></header>
 <div id="progress" aria-hidden="true"></div>
@@ -22,7 +22,7 @@
 </section>
 <div class="prompt"><strong id="subtitle"></strong><span id="base-pot"></span></div>
 <div class="buttons" id="buttons"><button class="fold" id="fold">Фолд</button><button class="call" id="call"></button><button id="raise" hidden></button></div>
-<section id="result" class="result" aria-live="polite" hidden><div class="eyebrow">РАЗБОР РЕШЕНИЯ</div><h2 id="result-title"></h2><p id="result-text"></p><div class="metrics"><div class="metric"><span id="threshold-label">Нужно для колла</span><b id="threshold"></b></div><div class="metric">Твоё эквити<b id="equity"></b></div></div><p id="math"></p><p id="raise-note" hidden></p><details><summary id="explain">Посмотреть, какие руки сильнее</summary><div id="rivers"></div><div class="handlist" id="hands"></div><p id="ev-math"></p></details><button class="next" id="next"></button><button class="reset" id="reset">Начать серию заново</button></section>
+<section id="result" class="result" aria-live="polite" hidden><div class="eyebrow">РАЗБОР РЕШЕНИЯ</div><h2 id="result-title"></h2><div id="coach"></div><p id="tally"></p><details id="numbers"><summary>Математика раздачи</summary><p id="result-text"></p><div class="metrics"><div class="metric"><span id="threshold-label">Нужно для колла</span><b id="threshold"></b></div><div class="metric">Твоё эквити<b id="equity"></b></div></div><p id="math"></p><p id="raise-note" hidden></p><details><summary id="explain">Посмотреть, какие руки сильнее</summary><div id="rivers"></div><div class="handlist" id="hands"></div><p id="ev-math"></p></details></details><button class="next" id="next"></button><button class="reset" id="reset">Начать серию заново</button></section>
 <details id="opponent-settings">
 <summary>Соперник · <span id="opponent-name"></span></summary>
 <p id="opponent-note"></p>
@@ -37,7 +37,7 @@
 <p id="range-info">Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=15"></script><script src="tasks.js?v=6"></script>
+</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=15"></script><script src="tasks.js?v=6"></script><script src="coach.js?v=1"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -135,7 +135,7 @@ function display(nextTask){
   const {board,hero,profile,bet,pot}=spot;
   answered=false;
   el('result').hidden=true;
-  el('result').querySelector('details').open=false;
+  el('result').querySelectorAll('details').forEach(d=>d.open=false);
   el('counter').textContent='Раздача '+(index+1)+' / '+count;
   progress();
   const hu=spot.position==='HU',seat=hu?'BTN':spot.position;
@@ -193,19 +193,16 @@ function answer(choice){
   el('result-title').textContent=(good?'Верно! ':'')+(best==='either'?
     task.solution.correct.map(a=>labels[a]).join(' и ')+' равноценны':labels[best]+' выгоднее');
   const graded=marks.filter(m=>m==='ok'||m==='miss').length;
-  let caveat='';
-  if(good===null){
-    const alt=task.solution.checks.find(c=>c.winners.join()!==task.solution.correct.join());
-    const reason={reraiseLow:'если BB реже делает ререйз',reraiseHigh:'если BB чаще делает ререйз',callOddsLow:'если BB реже коллирует рейз',callOddsHigh:'если BB чаще коллирует рейз',
-      airLow:'если BB реже ставит со слабыми руками',airHigh:'если BB чаще ставит со слабыми руками',
-      lowBluff:'если BB реже блефует',highBluff:'если BB чаще блефует',thinValue:'если BB чаще ставит со средними руками'};
-    el('result-title').textContent='Спорная раздача · без оценки';
-    const names=a=>a.map(x=>labels[x].toLowerCase()).join(' или ');
-    caveat='Базовая модель — '+names(task.solution.correct)+', '+(reason[alt.name]||'при другом диапазоне BB')+' — '+names(alt.winners)+'. ';
-  }
-  el('result-text').textContent=caveat+(ordinary?'При вскрытии без новых ставок победа — ':'По модели BB твоя победа — ')+pct(task.solution.win)+', делёж — '+pct(task.solution.tie)+', поражение — '+pct(task.solution.loss)+'. '+
-    (good!==false?'':'Потеря EV при твоём выборе — '+fmt(lossBB)+' ББ. ')+
-    (graded?'Верно '+score+' из '+graded+'.':'Пока нет оценённых решений.');
+  if(good===null)el('result-title').textContent='Спорная раздача · без оценки';
+  el('tally').textContent='Твой ход · '+labels[choice]+'   /   '+(graded?'Верно '+score+' из '+graded:'Пока без оценки');
+  const tips=PokerCoach.explain(task,choice);
+  el('coach').replaceChildren(...tips.map(text=>{
+    const p=document.createElement('p');
+    p.textContent=text;
+    return p;
+  }));
+  el('result-text').textContent=(ordinary?'При вскрытии без новых ставок победа — ':'По модели BB твоя победа — ')+pct(task.solution.win)+', делёж — '+pct(task.solution.tie)+', поражение — '+pct(task.solution.loss)+'. '+
+    (good!==false?'':'Потеря EV при твоём выборе — '+fmt(lossBB)+' ББ.');
   el('threshold-label').textContent=ordinary?'Без новых ставок':'Нужно для колла';
   el('threshold').textContent=fmt(threshold*100)+'%';
   el('equity').textContent=fmt(equity*100)+'%';

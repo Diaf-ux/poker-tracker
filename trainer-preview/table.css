@@ -89,3 +89,8 @@ p{margin:10px 0;line-height:1.5}
 .buttons:has(#raise:not([hidden])){gap:6px}
 .buttons:has(#raise:not([hidden])) button{padding:5px;font-size:14px;min-height:58px}
 #raise-note{border-left:3px solid var(--mint);padding-left:12px}
+#coach p{margin:10px 0;color:#e4eeea;font-size:15px;line-height:1.45}
+#coach p:first-child{color:#fff;font-weight:600}
+#tally{font-size:13px;color:var(--mint);margin:14px 0}
+#numbers>summary{color:var(--gold)}
+#numbers{margin-bottom:8px}
