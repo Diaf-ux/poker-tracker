@@ -20,11 +20,11 @@ for(const dir of fs.readdirSync(root).sort()) for(const file of fs.readdirSync(r
   const hero=cards(actions[Number(ip[1])-1].split(' ')[3]),board=cards(f+t+r);
   const bet=Number(action.split(' ')[1]||0);
   const outcome=Math.sign(R.rank([...hero,...board])-R.rank([...cards(actions[1].split(" ")[3]),...board]));
-  const predictions=['Осторожный','Регуляр','Агрессивный','Маньяк'].map(profile=>
+  const predictions=Object.keys(R.notes).map(profile=>
     R.leadProbability({hero,board,profile,flop:0,turn:0}));
   for(const name of ['all',ip==='p6'?'BTN':'early',ip==='p6'&&open==='300'?'BTN3':null]){
     if(!name)continue;
-    const g=groups[name]??={n:0,bets:0,pot:0,results:[0,0,0],pred:[0,0,0,0]};
+    const g=groups[name]??={n:0,bets:0,pot:0,results:[0,0,0],pred:Array(predictions.length).fill(0)};
     g.n++;
     if(bet){g.bets++;g.results[1+outcome]++;}
     if(bet===2*Number(open)+50)g.pot++;

@@ -74,3 +74,6 @@ p{margin:10px 0;line-height:1.5}
 .next,.reset{width:100%;margin-top:8px}
 .reset{background:transparent;color:var(--dim);font-size:14px;min-height:36px}
 @media(max-height:740px){.app{padding-top:8px;max-width:400px}.table{margin:5px 0 9px}#progress{margin:7px 0}}
+#opponent-settings select{display:block;width:100%;font:inherit;font-size:16px;background:#1a2e2e;color:#fff;border:1px solid #536762;border-radius:10px;padding:12px 6px;margin-top:6px}
+#opponent-settings small{display:block;text-align:center;margin:8px 0 14px}
+#opponent-settings label{color:var(--gold);font-weight:600}

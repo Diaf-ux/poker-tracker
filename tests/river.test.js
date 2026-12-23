@@ -76,7 +76,7 @@ console.log(moves,results,'ms median/p95',times[150],times[285]);
  assert.equal(stable,false);
  assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
  assert.deepEqual(cases.slice(0,3).map(c=>c.best),['fold','call','call']);
- assert.ok(Math.abs(cases[0].ev+0.80865443)<1e-7);
+ assert.ok(Math.abs(cases[0].ev+0.63211276)<1e-7);
  const lead=R.leadProbability(input);
  assert.ok(lead>0 && lead<1 && lead>R.leadProbability({...input,bluffScale:0.5}));
  assert.throws(()=>R.sensitivity({...input,bet:undefined}));
@@ -178,7 +178,7 @@ for(const m of ['check','lead','call','raise']) assert.ok(moves[m]>0);
  assert.throws(()=>R.build({...raised,flop:3}));
  assert.notDeepEqual(R.build({...input,flop:3,turn:0,flopMove:'lead',bet:6}).range,
    R.build({...input,flop:3,turn:0,flopMove:'call',bet:6}).range);
- const play=(...rolls)=>R.test.playStreet([0,5,10],[48,49],[1,2],1,undefined,()=>rolls.shift());
+ const play=(...rolls)=>R.test.playStreet([0,5,10],[48,49],[1,2],R.test.profiles.Регуляр,undefined,()=>rolls.shift());
  assert.deepEqual(play(0,0),{move:'lead',amount:3});
  assert.deepEqual(play(.99,0),{move:'check',amount:0});
  assert.deepEqual(play(.99,.99,0,0),{move:'raise',amount:9});
@@ -202,7 +202,7 @@ for(const m of ['check','lead','call','raise']) assert.ok(moves[m]>0);
      assert.ok(leadChance(info,g,'check')>leadChance(info,g,'call'));
      for(const move of ['check','call','lead','raise']){
        const p=leadChance(info,g,move);
-       const r=response(info,g,false);
+       const r=response(info,g,false,move);
        assert.ok(p>=0 && p<=1);
        assert.equal(bbLikelihood(info,'lead',g,false,move),p);
        assert.ok(Math.abs((1-p)*r.fold+['lead','call','raise'].reduce((sum,m)=>

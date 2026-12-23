@@ -1,7 +1,7 @@
 const R=require('../trainer-preview/river.js');
 const boards=require('node:fs').readFileSync(0,'utf8').trim().split('\n').map(line=>line.split(' ').map(Number));
 // HHEX permutes suits globally, irrelevant for rank and draw equality.
-for(const profile of ['Осторожный','Регуляр','Агрессивный','Маньяк']){
+for(const profile of Object.keys(R.notes)){
   const totals=[0,0,0];
   for(const board of boards){
     const {bySize}=R.publicForecast({board,profile,flop:0,turn:0});

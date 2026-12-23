@@ -17,7 +17,7 @@ for(const line of require('node:fs').readFileSync(0,'utf8').trim().split('\n')){
     }
   }
   for(const key of [stake,'all']){
-    const row=groups[key]??=[0,0,0,0,0,0];
+    const row=groups[key]??=Array(people.length+2).fill(0);
     row[0]++;row[1]+=bet;
     sums.forEach(([w,m],i)=>row[2+i]+=m/w);
   }

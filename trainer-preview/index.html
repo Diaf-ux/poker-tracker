@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a1114"><title>Покерный тренажёр</title>
-<link rel="stylesheet" href="table.css?v=1"></head>
+<link rel="stylesheet" href="table.css?v=2"></head>
 <body><main class="app">
 <header><div class="brand"><i>♠</i> POKER TRAINER</div><div id="counter"></div></header>
 <div id="progress" aria-hidden="true"></div>
@@ -17,12 +17,21 @@
 <div class="prompt"><strong id="subtitle"></strong><span id="base-pot"></span></div>
 <div class="buttons" id="buttons"><button class="fold" id="fold">Фолд</button><button class="call" id="call"></button></div>
 <section id="result" class="result" aria-live="polite" hidden><div class="eyebrow">РАЗБОР РЕШЕНИЯ</div><h2 id="result-title"></h2><p id="result-text"></p><div class="metrics"><div class="metric">Нужно для колла<b id="threshold"></b></div><div class="metric">Твоё эквити<b id="equity"></b></div></div><p id="math"></p><details><summary>Посмотреть, какие руки сильнее</summary><div class="handlist" id="hands"></div><p id="ev-math"></p><p>Рейз здесь не оцениваем: неизвестно, как соперник на него ответит.</p></details><button class="next" id="next"></button><button class="reset" id="reset">Начать серию заново</button></section>
+<details id="opponent-settings">
+<summary>Соперник · <span id="opponent-name"></span></summary>
+<p id="opponent-note"></p>
+<label for="opponent-choice">Соперник в новой серии</label>
+<select id="opponent-choice"><option value="">Случайный в каждой раздаче</option></select>
+<p id="preview"></p>
+<button id="new-series" class="next">Начать новую серию</button>
+<small>Текущий счёт сбросится. Профили учебные.</small>
+</details>
 <details open><summary>Как играли</summary><div id="line"></div></details>
 <details><summary>Диапазон BB после ставки</summary>
 <p>Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot">Без рейка · После колла сразу вскрытие</div></main><script src="river.js?v=8"></script>
+</details><div class="foot">Без рейка · После колла сразу вскрытие</div></main><script src="river.js?v=9"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -45,6 +54,15 @@ function breakdown(hands,showResult){
   }).join('');
 }
 const count=5;
+let fixedProfile;
+const choice=el('opponent-choice');
+for(const name of Object.keys(River.notes)) choice.add(new Option(name,name));
+choice.onchange=()=>{el('preview').textContent=River.notes[choice.value]||'';};
+el('new-series').onclick=()=>{
+  fixedProfile=choice.value||undefined;
+  el('opponent-settings').open=false;
+  restart();
+};
 let index=0,score=0,answered=false,spot;
 const marks=[];
 function progress(){
@@ -67,7 +85,9 @@ function seats(s){
   }).join('');
 }
 function render(){
-  spot=River.generate();
+  spot=River.generate(Math.random,undefined,fixedProfile);
+  el('opponent-name').textContent=spot.profile+(fixedProfile?' · вся серия':'');
+  el('opponent-note').textContent=River.notes[spot.profile];
   const {board,hero,profile,bet,pot}=spot;
   answered=false;
   el('result').hidden=true;

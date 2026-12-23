@@ -65,22 +65,57 @@ const River = (() => {
     return {hands,equity:units/(2*total),threshold:bet/finalPot,ev,
       best:Math.abs(ev)<1e-10?'either':ev>0?'call':'fold'};
   }
-  // Illustrative conditional likelihoods, not fitted population data.
-  const profiles={'Осторожный':0.25,'Регуляр':0.7,'Агрессивный':1.3,'Маньяк':2.5};
-  // Relative BB flat-call weights vs BTN 3 BB. These class splits are
-  // hypotheses, not frequencies inferred from selectively shown cards.
-  // Columns: QQ+/AK, other pairs, suited, broadway, Ax, connected, rest.
-  const calls={
-    'Осторожный':[.20,.60,.25,.40,.10,.06,.015],
-    'Регуляр':[.14,.55,.42,.46,.21,.13,.035],
-    'Агрессивный':[.09,.46,.48,.41,.26,.21,.07],
-    'Маньяк':[.07,.42,.60,.52,.45,.38,.20]
+  // Training priors. The 3-bet mix controls task sampling, not player statistics.
+  // Flat weights: QQ+/AK, other pairs, suited, broadway, Ax, connected, rest.
+  const profiles={
+    'Осторожный':{
+      note:'Выбирает сильные стартовые руки. На тёрне часто сдаётся под давлением, на ривере редко блефует.',
+      flat:[.20,.60,.25,.40,.10,.06,.015],threeBetMix:.20,threeBetWidth:.625,
+      flop:{lead:.775,raise:.775,callOdds:.85,air:.25},
+      turn:{lead:.70,probe:.825,raise:.70,callOdds:.72,air:.20},
+      river:{bluff:.25,value:.95,large:.90}
+    },
+    'Регуляр':{
+      note:'Защищает BB избирательно. После чеков на флопе чаще забирает инициативу на тёрне.',
+      flat:[.14,.55,.42,.46,.21,.13,.035],threeBetMix:.35,threeBetWidth:.85,
+      flop:{lead:1,raise:1,callOdds:1,air:.7},
+      turn:{lead:1,probe:.915,raise:1,callOdds:1,air:.7},
+      river:{bluff:.7,value:1,large:1}
+    },
+    'Агрессивный':{
+      note:'Часто делает чек-рейз с дро и продолжает давить на тёрне. На ривере охотнее ставит крупно.',
+      flat:[.09,.46,.48,.41,.26,.21,.07],threeBetMix:.45,threeBetWidth:1.15,
+      flop:{lead:1.25,raise:1.45,callOdds:1.05,air:1.3},
+      turn:{lead:1.4,probe:1.035,raise:1.55,callOdds:.95,air:1.1},
+      river:{bluff:1.3,value:1.1,large:1.18}
+    },
+    'Маньяк':{
+      note:'Широко заходит в банк, часто атакует и способен крупно блефовать на ривере.',
+      flat:[.07,.42,.60,.52,.45,.38,.20],threeBetMix:.55,threeBetWidth:1.75,
+      flop:{lead:1.9,raise:1.9,callOdds:1.35,air:2.5},
+      turn:{lead:1.8,probe:1.275,raise:1.75,callOdds:1.25,air:2.2},
+      river:{bluff:2.5,value:1.15,large:1.35}
+    },
+    'Телефон':{
+      note:'Широко коллирует даже со слабой парой и дро. Редко повышает ставку и редко блефует на ривере.',
+      flat:[.42,.84,.78,.81,.62,.56,.27],threeBetMix:.10,threeBetWidth:.25,
+      flop:{lead:.55,raise:.32,callOdds:2.8,air:2.1},
+      turn:{lead:.45,probe:.55,raise:.25,callOdds:2.5,air:1.6},
+      river:{bluff:.12,value:.76,large:.68}
+    }
   };
+  // Reproduce the original four policies only inside historical stress cases.
+  function auditStyle(style){
+    const g=style.river.bluff, k=.65+.5*g;
+    const street={lead:k,raise:k,callOdds:1,air:g};
+    return {flop:street,turn:street,river:{bluff:g,value:1,large:1}};
+  }
+  const notes=Object.freeze(Object.fromEntries(Object.entries(profiles).map(([k,v])=>[k,v.note])));
   function callWeight(profile,a,b){
     const hi=b>>2,lo=a>>2;
     const premium=(hi===lo && hi>=10)||(hi===12 && lo>=11);
     const group=premium?0:hi===lo?1:a%4===b%4?2:lo>=8?3:hi===12?4:hi-lo<=2?5:6;
-    return calls[profile][group];
+    return profiles[profile].flat[group];
   }
   // Check-through on both streets only. Preserve each holding's lead rate.
   const sizingFactors=[.96,.96,2.31,.27,.27];
@@ -154,7 +189,7 @@ const River = (() => {
     if(premium) return .78;
     const value=(hi===lo && hi>=7)||(hi===12 && lo>=9);
     const bluff=suited && (hi===12 || hi-lo<=2);
-    return tight*(value ? .28 : bluff ? .10 : .018)*(.5+.5*profiles[profile]);
+    return tight*(value ? .28 : bluff ? .10 : .018)*profiles[profile].threeBetWidth;
   }
   const betAmount=(pot,size)=>Math.round(pot*size*100)/100;
   // Sample from independent priors, then reject collisions between the hands.
@@ -234,23 +269,28 @@ const River = (() => {
     if(move==='raise') return amount===1.5*pot;
     return move==='call' && (amount===pot/2 || (isTurn && amount===pot));
   }
-  function leadChance(info,aggression,previousMove,threeBet=false,policy){
+  function leadChance(info,style,previousMove,threeBet=false,policy){
     if(previousMove==='check' && policy!=='passive'){
       // Turn probe after a missed flop c-bet. Only single-raised pots
       // have a population benchmark. Three-bet pots use a separate prior.
       const probe=info.monster ? .80 : info.strong ? .64 : info.improving ? .52 :
         info.connects ? .43 : .29;
-      return Math.min(.95,probe*(.775+.20*aggression)*(threeBet ? .75 : 1));
+      return Math.min(.95,probe*style.turn.probe*(threeBet ? .75 : 1));
     }
-    if(info.monster) return .32*(.65+.5*aggression);
+    const street=previousMove===undefined ? style.flop : style.turn;
+    if(info.monster) return .32*street.lead;
     const base=info.strong ? .25 : info.improving ? .12 : info.connects ? .07 : .035;
-    return base*(.65+.5*aggression);
+    return base*street.lead;
   }
-  function response(info,aggression,full){
+  function response(info,style,full,previousMove){
+    const street=previousMove===undefined ? style.flop : style.turn;
     const {strong,connects,improving}=info;
-    const raise=full ? 0 : (info.monster ? .42 : strong ? .31 : improving ? .16 : connects ? .035 : .014)*(.65+.5*aggression);
-    const call=(1-raise)*(info.monster ? .99 : strong ? .86 : connects ? (full ? .52 : .76) :
-      improving ? (full ? .32 : .58) : (full ? .012 : .035)*aggression);
+    const raise=full ? 0 : (info.monster ? .42 : strong ? .31 : improving ? .16 : connects ? .035 : .014)*street.raise;
+    const base=info.monster ? .99 : strong ? .86 : connects ? (full ? .52 : .76) :
+      improving ? (full ? .32 : .58) : (full ? .012 : .035)*street.air;
+    // Adjust call odds conditional on no raise. Leave the residual for folds.
+    const adjusted=base*street.callOdds;
+    const call=(1-raise)*adjusted/(1-base+adjusted);
     return {raise,call,fold:1-raise-call};
   }
   function continueBTN(info,raised){
@@ -265,22 +305,22 @@ const River = (() => {
     if(move==='raise') return btnAction(info,amount/3,previous,base)*continueBTN(info,true);
     return btnAction(info,amount,previous,base);
   }
-  function bbLikelihood(info,move,aggression,full,previousMove,threeBet,policy){
-    const lead=leadChance(info,aggression,previousMove,threeBet,policy);
+  function bbLikelihood(info,move,style,full,previousMove,threeBet,policy){
+    const lead=leadChance(info,style,previousMove,threeBet,policy);
     if(move==='lead') return lead;
     if(move==='check') return 1-lead;
-    return (1-lead)*response(info,aggression,full)[move];
+    return (1-lead)*response(info,style,full,previousMove)[move];
   }
-  function playStreet(street,hero,bb,aggression,previous,random,base=6,previousMove,threeBet){
+  function playStreet(street,hero,bb,style,previous,random,base=6,previousMove,threeBet){
     const half=base/2+(previous??0);
     const ip=streetInfo(street,hero),oop=streetInfo(street,bb);
-    if(random()<leadChance(oop,aggression,previousMove,threeBet)){
+    if(random()<leadChance(oop,style,previousMove,threeBet)){
       return random()<continueBTN(ip,false) ? {move:'lead',amount:half} : null;
     }
     const roll=random(),check=btnAction(ip,0,previous);
     if(roll<check) return {move:'check',amount:0};
     const full=previous!==undefined && roll>=check+btnAction(ip,half,previous,base);
-    const {raise,call}=response(oop,aggression,full);
+    const {raise,call}=response(oop,style,full,previousMove);
     const reply=random();
     if(reply<raise) return random()<continueBTN(ip,true) ? {move:'raise',amount:3*half} : null;
     return reply<raise+call ? {move:'call',amount:full?2*half:half} : null;
@@ -344,12 +384,13 @@ const River = (() => {
     if(publicOnly) hero=[];
     else {check(hero,2);check([...hero,...board],7);}
     if(!Number.isFinite(bluffScale)||bluffScale<0||bluffScale>10) throw Error("Invalid bluff scale");
-    const aggression=profiles[profile],p=preflop(options);
+    const p=preflop(options);
     if(!Object.hasOwn(profiles,profile) || !validMove(fm,flop,p.base,false)||!validMove(tm,turn,p.base+2*flop,true)) throw Error('Invalid line');
     const pot=p.base+2*(flop+turn),stack=p.depth-p.invested-flop-turn;
     if(stack<betAmount(pot,sizes[0])) throw Error('No supported river bet');
     const rows=publicRows(board,flop,turn,fm,tm,p,policy);
     const audit=['auditBase','auditThin','auditTight'].includes(policy);
+    const style=audit && profile!=='Телефон' ? auditStyle(profiles[profile]) : profiles[profile];
     const blocker=removal(rows);
     let totalPrior=0;
     const range=[], mass=sizes.map(()=>0);
@@ -361,19 +402,19 @@ const River = (() => {
         const {cards}=rows[k], [a,b]=cards;
         if(hero.includes(a)||hero.includes(b))continue;
         const {first,second,weight,equity}=rows[k];
-        const prior=bbWeight(p,profile,a,b)*bbLikelihood(first,fm,aggression,false)*
-          bbLikelihood(second,tm,aggression,turn===p.base+2*flop,fm,p.threeBet,audit?'passive':policy);
+        const prior=bbWeight(p,profile,a,b)*bbLikelihood(first,fm,style,false)*
+          bbLikelihood(second,tm,style,turn===p.base+2*flop,fm,p.threeBet,audit?'passive':policy);
         totalPrior+=prior;
         const made=category(rows[k].value);
         const bluffBase=rows[k].value===rows.at(-1).value ? 0 :
-          Math.pow(1-equity,3)*aggression*missedFactor(second.d,made)*blocker(a,b,strength,weight);
+          Math.pow(1-equity,3)*style.river.bluff*missedFactor(second.d,made)*blocker(a,b,strength,weight);
         // Relative likelihoods for each bet versus checking (weight 1).
         const odds=sizes.map(size=>{
           if(betAmount(pot,size)>stack) return 0;
           const polar=(size-1/3)/(1.5-1/3);
           const value=Math.pow(Math.max(.001,equity),(policy==='thinValue'||policy==='auditThin')?3+6*polar:4+10*polar)*(0.65+polar);
           const bluff=bluffBase*(1-0.45*polar);
-          return value+bluff*bluffScale;
+          return (value*style.river.value+bluff*bluffScale)*(1+polar*(style.river.large-1));
         });
         const sum=odds.reduce((a,b)=>a+b,0);
         const norm=1+sum;
@@ -407,7 +448,7 @@ const River = (() => {
     const list=[['lowBluff',.5],['highBluff',1.5],['thinValue',1],['tight',1],['legacy',1]];
     if(!s.flop) list.push(['passive',1]);
     if(!s.flop && !s.turn && s.threeBet) list.push(['oldSizing',1]);
-    if(!s.flop) list.push(['auditBase',1]);
+    list.push(['auditBase',1]);
     list.push(['auditThin',1],['auditTight',1]);
     return list;
   }
@@ -418,11 +459,13 @@ const River = (() => {
   function robust(spot,ev){
     return scenarios(spot).every(test=>evaluate(spot,test).ev*Math.sign(ev)>.01);
   }
-  function generate(random=Math.random,preset){
+  function generate(random=Math.random,preset,selected){
     const pick=a=>a[Math.floor(random()*a.length)];
-    const profile=pick(Object.keys(profiles)),aggression=profiles[profile];
+    const profile=selected??pick(Object.keys(profiles));
+    if(!Object.hasOwn(profiles,profile)) throw Error('Unknown profile');
+    const style=profiles[profile];
     const p=preflop(preset??{position:pick(['HU','BTN','CO','HJ']),depth:pick([50,100,200]),
-      open:pick([2.5,3]),threeBet:random()<.35});
+      open:pick([2.5,3]),threeBet:random()<style.threeBetMix});
     const ip=sampler((a,b)=>ipWeight(p,a,b)),oop=sampler((a,b)=>bbWeight(p,profile,a,b));
     for(let attempt=0;attempt<512;attempt++){
       const hero=ip(random),bb=oop(random);
@@ -433,9 +476,9 @@ const River = (() => {
         [shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
       }
       const board=shuffled.slice(0,5);
-      const f=playStreet(board.slice(0,3),hero,bb,aggression,undefined,random,p.base);
+      const f=playStreet(board.slice(0,3),hero,bb,style,undefined,random,p.base);
       if(!f || f.amount>=p.depth-p.invested) continue;
-      const t=playStreet(board.slice(0,4),hero,bb,aggression,f.amount,random,p.base,f.move,p.threeBet);
+      const t=playStreet(board.slice(0,4),hero,bb,style,f.amount,random,p.base,f.move,p.threeBet);
       if(!t || p.depth-p.invested-f.amount-t.amount<betAmount(p.base+2*(f.amount+t.amount),sizes[0])) continue;
       const h=rank([...hero,...board]);
       if(h===rank(board)||category(h)===0)continue;
@@ -469,7 +512,7 @@ const River = (() => {
     return {lead,bySize:sizes.map((size,i)=>({size,amount:betAmount(modelPot,size),probability:mass[i]/totalPrior}))};
   }
   const testHooks=typeof module==="undefined"?{}:{test:{streetInfo,leadChance,profiles,draw,missedFactor,removal,historyRows,btnAction,playStreet,bbLikelihood,response,preflop,ipWeight,bbWeight}};
-  return {...testHooks,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  return {...testHooks,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 
