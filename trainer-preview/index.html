@@ -37,7 +37,7 @@
 <p id="range-info">Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=15"></script><script src="tasks.js?v=6"></script><script src="coach.js?v=1"></script>
+</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></div></main><script src="river.js?v=15"></script><script src="tasks.js?v=6"></script><script src="coach.js?v=2"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -195,12 +195,22 @@ function answer(choice){
   const graded=marks.filter(m=>m==='ok'||m==='miss').length;
   if(good===null)el('result-title').textContent='Спорная раздача · без оценки';
   el('tally').textContent='Твой ход · '+labels[choice]+'   /   '+(graded?'Верно '+score+' из '+graded:'Пока без оценки');
-  const tips=PokerCoach.explain(task,choice);
-  el('coach').replaceChildren(...tips.map(text=>{
-    const p=document.createElement('p');
-    p.textContent=text;
-    return p;
-  }));
+  // The result and navigation must work even when optional coaching fails.
+  const coach=el('coach');
+  coach.textContent='';
+  el('result').hidden=false;
+  try{
+    const tips=PokerCoach.explain(task,choice);
+    for(const text of tips){
+      const p=document.createElement('p');
+      p.textContent=text;
+      coach.appendChild(p);
+    }
+  }catch(error){
+    console.warn('Подсказка недоступна',error);
+    coach.textContent='Подсказка не загрузилась. Расчёт доступен ниже.';
+    el('numbers').open=true;
+  }
   el('result-text').textContent=(ordinary?'При вскрытии без новых ставок победа — ':'По модели BB твоя победа — ')+pct(task.solution.win)+', делёж — '+pct(task.solution.tie)+', поражение — '+pct(task.solution.loss)+'. '+
     (good!==false?'':'Потеря EV при твоём выборе — '+fmt(lossBB)+' ББ.');
   el('threshold-label').textContent=ordinary?'Без новых ставок':'Нужно для колла';
@@ -256,7 +266,6 @@ function answer(choice){
     el('ev-math').textContent='Порог '+pct(threshold)+' применим только без будущих ставок. Для решения усредняем EV по 46 картам с учётом их вероятностей и действий BB. Всего 45 540 исходов. Частоты действий заданы учебной моделью.';
   }
   }
-  el('result').hidden=false;
   el('result').scrollIntoView({behavior:'smooth',block:'start'});
 }
 function restart(){marks.length=0;index=score=0;render();window.scrollTo(0,0)}
