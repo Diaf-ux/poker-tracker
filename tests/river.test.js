@@ -66,3 +66,16 @@ for(let i=0;i<300;i++){
 assert.ok(results.fold && results.call);
 times.sort((a,b)=>a-b);
 console.log(results,'ms median/p95',times[150],times[285]);
+
+{
+ const input={board:[36,8,45,11,37],hero:[25,50],flop:0,turn:0,bet:6,profile:'Маньяк'};
+ const {cases,stable}=R.sensitivity(input);
+ assert.equal(stable,false);
+ assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
+ assert.deepEqual(cases.map(c=>c.best),['fold','call','call']);
+ assert.ok(Math.abs(cases[0].ev+0.00356258)<1e-7);
+ const lead=R.leadProbability(input);
+ assert.ok(lead>0 && lead<1 && lead>R.leadProbability({...input,bluffScale:0.5}));
+ assert.throws(()=>R.sensitivity({...input,bet:undefined}));
+ assert.throws(()=>R.build({...input,bluffScale:-1}));
+}

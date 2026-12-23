@@ -88,8 +88,9 @@ const River = (() => {
     return false;
   }
   // BTN opens to 3, BB calls. Each street BB checks, then calls or sees a check back.
-  function model({hero,board,profile,flop,turn}){
+  function model({hero,board,profile,flop,turn,bluffScale=1}){
     check(hero,2);check(board,5);check([...hero,...board],7);
+    if(!Number.isFinite(bluffScale)||bluffScale<0||bluffScale>10) throw Error("Invalid bluff scale");
     const aggression=profiles[profile];
     if(!aggression || ![0,3].includes(flop)||![0,3+flop,6+2*flop].includes(turn)) throw Error('Invalid line');
     const pot=6+2*(flop+turn);
@@ -100,6 +101,7 @@ const River = (() => {
       rows.push({cards,value:rank([...board,...cards])});
     }
     rows.sort((a,b)=>a.value-b.value);
+    let totalPrior=0;
     const range=[], mass=sizes.map(()=>0);
     for(let start=0,end;start<rows.length;start=end){
       end=start+1;
@@ -124,12 +126,13 @@ const River = (() => {
           prior*=strong?0.75:0.95; // check
           if(amount) prior*=strong?0.7:connects?0.76:improving?0.58:0.035*aggression;
         }
+        totalPrior+=prior;
         // Relative likelihoods for each bet versus checking (weight 1).
         const odds=sizes.map(size=>{
           const polar=(size-1/3)/(1.5-1/3);
           const value=Math.pow(strength,4+10*polar)*(0.65+polar);
           const bluff=Math.pow(1-strength,3)*aggression*(hadDraw?0.22:0.045)*(1-0.45*polar);
-          return value+bluff;
+          return value+bluff*bluffScale;
         });
         const norm=1+odds.reduce((a,b)=>a+b,0);
         const weights=odds.map((x,i)=>{
@@ -140,7 +143,7 @@ const River = (() => {
         range.push({cards,weights});
       }
     }
-    return {pot,mass,range};
+    return {pot,mass,range,lead:mass.reduce((sum,m)=>sum+m,0)/totalPrior};
   }
   function build(input,random=Math.random){
     const {pot,mass,range}=model(input);
@@ -170,7 +173,17 @@ const River = (() => {
     }
     return build({hero:[42,28],board:[33,38,29,40,18],profile:'Регуляр',flop:3,turn:12,bet:12});
   }
-  return {face,rank,solve,generate,build,label};
+  // Hold the observed bet fixed across all three hypothetical policies.
+  function sensitivity(input){
+    if(!Number.isFinite(input.bet)) throw Error('Specify a fixed bet');
+    const cases=[0.5,1,1.5].map(bluffScale=>{
+      const {ev,best,equity}=solve(build({...input,bluffScale}));
+      return {bluffScale,ev,best,equity};
+    });
+    return {cases,stable:cases.every(c=>c.best===cases[1].best)};
+  }
+  const leadProbability=input=>model(input).lead;
+  return {face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 
