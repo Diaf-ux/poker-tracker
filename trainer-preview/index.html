@@ -2,10 +2,13 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a1114"><title>Покерный тренажёр</title>
-<link rel="stylesheet" href="table.css?v=2"></head>
+<link rel="stylesheet" href="table.css?v=3"></head>
 <body><main class="app">
 <header><div class="brand"><i>♠</i> POKER TRAINER</div><div id="counter"></div></header>
 <div id="progress" aria-hidden="true"></div>
+<div class="modes" aria-label="Режим тренировки">
+<button id="river-mode" aria-pressed="true">Ривер</button>
+<button id="turn-mode" aria-pressed="false">Тёрн · Олл-ин</button></div>
 <div class="meta"><span id="format"></span><span id="kind"></span></div>
 <section class="table" aria-label="Покерный стол">
 <div id="seats"></div>
@@ -16,7 +19,7 @@
 </section>
 <div class="prompt"><strong id="subtitle"></strong><span id="base-pot"></span></div>
 <div class="buttons" id="buttons"><button class="fold" id="fold">Фолд</button><button class="call" id="call"></button></div>
-<section id="result" class="result" aria-live="polite" hidden><div class="eyebrow">РАЗБОР РЕШЕНИЯ</div><h2 id="result-title"></h2><p id="result-text"></p><div class="metrics"><div class="metric">Нужно для колла<b id="threshold"></b></div><div class="metric">Твоё эквити<b id="equity"></b></div></div><p id="math"></p><details><summary>Посмотреть, какие руки сильнее</summary><div class="handlist" id="hands"></div><p id="ev-math"></p><p>Рейз здесь не оцениваем: неизвестно, как соперник на него ответит.</p></details><button class="next" id="next"></button><button class="reset" id="reset">Начать серию заново</button></section>
+<section id="result" class="result" aria-live="polite" hidden><div class="eyebrow">РАЗБОР РЕШЕНИЯ</div><h2 id="result-title"></h2><p id="result-text"></p><div class="metrics"><div class="metric">Нужно для колла<b id="threshold"></b></div><div class="metric">Твоё эквити<b id="equity"></b></div></div><p id="math"></p><details><summary id="explain">Посмотреть, какие руки сильнее</summary><div id="rivers"></div><div class="handlist" id="hands"></div><p id="ev-math"></p><p id="raise-note">Рейз здесь не оцениваем: неизвестно, как соперник на него ответит.</p></details><button class="next" id="next"></button><button class="reset" id="reset">Начать серию заново</button></section>
 <details id="opponent-settings">
 <summary>Соперник · <span id="opponent-name"></span></summary>
 <p id="opponent-note"></p>
@@ -28,10 +31,10 @@
 </details>
 <details open><summary>Как играли</summary><div id="line"></div></details>
 <details><summary>Диапазон BB после ставки</summary>
-<p>Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
+<p id="range-info">Из 45 оставшихся карт можно собрать 990 рук. Рядом с числом комбинаций указана их суммарная вероятность в учебной модели. Раскрой группу, чтобы увидеть руки.</p>
 <div id="range"></div>
 <small>BB оценивает твой диапазон по открытию, чекам и ставкам. Веса рук BB зависят от его профиля, карт, истории торгов и размера ставки. Это допущения для тренировки, не статистика игрока.</small>
-</details><div class="foot">Без рейка · После колла сразу вскрытие</div></main><script src="river.js?v=9"></script>
+</details><div class="foot" id="foot">Без рейка · После колла сразу вскрытие</div></main><script src="river.js?v=10"></script>
 <script>
 const el=id=>document.getElementById(id);
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('ru-RU');
@@ -49,11 +52,21 @@ function breakdown(hands,showResult){
   return [...groups].reverse().map(([name,rows])=>{
     const mass=rows.reduce((s,h)=>s+h.weight,0);
     const list=rows.sort((a,b)=>b.weight-a.weight).map(h=>
-      hand(h.cards)+' · '+pct(h.weight)+(showResult?' · '+(h.outcome>0?'победа':h.outcome<0?'поражение':'делёж'):'')).join('<br>');
+      hand(h.cards)+' · '+pct(h.weight)+(showResult?' · '+(turnMode?'эквити '+pct(h.equity):h.outcome>0?'победа':h.outcome<0?'поражение':'делёж'):'')).join('<br>');
     return '<details><summary>'+name+' · '+rows.length+' · '+pct(mass)+'</summary><div style="max-height:210px;overflow:auto;line-height:2">'+list+'</div></details>';
   }).join('');
 }
 const count=5;
+let turnMode=false;
+function setMode(turn){
+  if(turnMode===turn)return;
+  turnMode=turn;
+  el('turn-mode').setAttribute('aria-pressed',String(turn));
+  el('river-mode').setAttribute('aria-pressed',String(!turn));
+  restart();
+}
+el('turn-mode').onclick=()=>setMode(true);
+el('river-mode').onclick=()=>setMode(false);
 let fixedProfile;
 const choice=el('opponent-choice');
 for(const name of Object.keys(River.notes)) choice.add(new Option(name,name));
@@ -85,7 +98,7 @@ function seats(s){
   }).join('');
 }
 function render(){
-  spot=River.generate(Math.random,undefined,fixedProfile);
+  spot=turnMode?River.generateTurn(Math.random,fixedProfile):River.generate(Math.random,undefined,fixedProfile);
   el('opponent-name').textContent=spot.profile+(fixedProfile?' · вся серия':'');
   el('opponent-note').textContent=River.notes[spot.profile];
   const {board,hero,profile,bet,pot}=spot;
@@ -95,13 +108,13 @@ function render(){
   el('counter').textContent='Раздача '+(index+1)+' / '+count;
   progress();
   const hu=spot.position==='HU',seat=hu?'BTN':spot.position;
-  el('format').textContent='Кэш · Ривер · '+(hu?'Хедз-ап':'6-max')+' · '+spot.depth+' ББ';
+  el('format').textContent='Кэш · '+(turnMode?'Тёрн':'Ривер')+' · '+(hu?'Хедз-ап':'6-max')+' · '+spot.depth+' ББ';
   el('kind').textContent=spot.threeBet?'3-бет':'Опен-рейз';
   el('kind').className=spot.threeBet?'raised':'';
   el('seats').innerHTML=seats(spot);
-  el('board').innerHTML=cardsHTML(board);
+  el('board').innerHTML=cardsHTML(board)+(turnMode?'<div class="card unknown" aria-label="Неизвестный ривер">?</div>':'');
   el('hero').innerHTML=cardsHTML(hero);
-  el('bet-label').textContent='BB ставит '+fmt(bet)+' ББ';
+  el('bet-label').textContent=(turnMode?'BB олл-ин ':'BB ставит ')+fmt(bet)+' ББ';
   el('pot-label').textContent=fmt(pot+bet)+' ББ';
   el('subtitle').textContent=profile+' · '+fmt(100*bet/pot)+'% банка';
   el('base-pot').textContent='Было '+fmt(pot)+' ББ';
@@ -110,10 +123,13 @@ function render(){
   el('line').innerHTML=[
     ['Префлоп',opening+', '+defense],
     ['Флоп',River.describe(spot.flopMove,spot.flop,fmt)],
+    ...(turnMode ? [['Тёрн','BB олл-ин '+fmt(bet)+' ББ в банк '+fmt(pot)+' ББ']] : [
     ['Тёрн',River.describe(spot.turnMove,spot.turn,fmt)],
-    ['Ривер','BB ставит '+fmt(bet)+' ББ в банк '+fmt(pot)+' ББ']
+    ['Ривер','BB ставит '+fmt(bet)+' ББ в банк '+fmt(pot)+' ББ']])
   ].map(([street,text])=>'<div><b>'+street+'</b><span>'+text+'</span></div>').join('');
-  el('range').innerHTML=breakdown(River.solve(spot).hands,false);
+  el('range-info').textContent=(turnMode?'46 неизвестных карт, 1 035 рук BB на тёрне.':'45 неизвестных карт, 990 рук BB на ривере.')+' Проценты показывают вес группы в учебной модели.';
+  el('foot').textContent=turnMode?'Без рейка · После колла учитываем все риверы без ставок':'Без рейка · После колла сразу вскрытие';
+  el('range').innerHTML=breakdown((spot.solution||River.solve(spot)).hands,false);
   el('range').parentElement.open=false;
   el('call').textContent='Колл · '+fmt(bet)+' ББ';
   el('fold').disabled=el('call').disabled=false;
@@ -123,13 +139,13 @@ function answer(choice){
   if(answered)return;
   answered=true;
   const {pot,bet}=spot;
-  const {hands,best,equity,threshold,ev}=River.solve(spot);
+  const {hands,best,equity,threshold,ev}=spot.solution||River.solve(spot);
   const good=best==='either'||best===choice;
   if(good)score++;
   marks[index]=good?'ok':'miss';progress();
   el('fold').disabled=el('call').disabled=true;
   const total=hands.reduce((s,h)=>s+h.weight,0);
-  const share=o=>hands.filter(h=>h.outcome===o).reduce((s,h)=>s+h.weight,0)/total;
+  const share=o=>turnMode?(o===1?spot.solution.win:o===0?spot.solution.tie:1-spot.solution.win-spot.solution.tie):hands.filter(h=>h.outcome===o).reduce((s,h)=>s+h.weight,0)/total;
   el('result-title').textContent=best==='either'?'Оба действия равноценны':(good?'Верно! ':'')+(best==='call'?'Колл выгоднее':'Фолд выгоднее');
   el('result-text').textContent='По модели BB твоя победа — '+pct(share(1))+', делёж — '+pct(share(0))+', поражение — '+pct(share(-1))+'. '+
     (good?'':'Потеря EV при твоём выборе — '+fmt(Math.abs(ev))+' ББ. ')+
@@ -137,6 +153,15 @@ function answer(choice){
   el('threshold').textContent=fmt(threshold*100)+'%';
   el('equity').textContent=fmt(equity*100)+'%';
   el('math').textContent='После колла в банке '+fmt(pot+2*bet)+' ББ. Порог колла '+fmt(bet)+' / '+fmt(pot+2*bet)+' ≈ '+fmt(threshold*100)+'%. EV колла '+(ev>0?'+':'')+fmt(ev)+' ББ. Фолд даёт 0 ББ.';
+  el('raise-note').hidden=turnMode;
+  el('explain').textContent=turnMode?'Риверы и руки соперника':'Посмотреть, какие руки сильнее';
+  el('rivers').innerHTML='';
+  if(turnMode){
+    el('math').textContent+=' Учтены 1 035 рук BB × 44 ривера = 45 540 исходов с весами.';
+    const sorted=spot.solution.rivers.slice().sort((a,b)=>b.equity-a.equity);
+    el('rivers').innerHTML='<p>Твоё эквити, если выйдет эта карта. Руки BB с ней исключены.</p><div class="river-grid">'+
+      sorted.map(r=>'<span>'+hand([r.card])+' <b>'+pct(r.equity)+'</b></span>').join('')+'</div>';
+  }
   el('hands').innerHTML='Твоя комбинация · '+River.label(River.rank([...spot.board,...spot.hero]))+'. Результаты указаны для тебя.'+breakdown(hands,true);
   el('ev-math').textContent='Эквити = вероятность победы + половина вероятности дележа. EV колла = '+pct(equity)+' × '+fmt(pot+2*bet)+' − '+fmt(bet)+' ≈ '+fmt(ev)+' ББ.';
   el('result').hidden=false;

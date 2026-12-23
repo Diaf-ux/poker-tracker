@@ -77,3 +77,10 @@ p{margin:10px 0;line-height:1.5}
 #opponent-settings select{display:block;width:100%;font:inherit;font-size:16px;background:#1a2e2e;color:#fff;border:1px solid #536762;border-radius:10px;padding:12px 6px;margin-top:6px}
 #opponent-settings small{display:block;text-align:center;margin:8px 0 14px}
 #opponent-settings label{color:var(--gold);font-weight:600}
+.modes{display:flex;gap:4px;padding:4px;background:#142324;border-radius:12px;margin:10px 0}
+.modes button{flex:1;background:transparent;color:var(--dim);font-size:14px;min-height:36px;border-radius:9px}
+.modes [aria-pressed=true]{color:var(--gold);background:#30433f}
+.card.unknown{background:#123e32;color:#9ebeb2;border:1px dashed #9ebeb2;box-shadow:none}
+.river-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(102px,1fr));gap:4px;margin-bottom:14px}
+.river-grid span{background:#213731;padding:6px;border-radius:6px;display:flex;justify-content:space-between;font-size:13px}
+.river-grid b{color:var(--mint)}
