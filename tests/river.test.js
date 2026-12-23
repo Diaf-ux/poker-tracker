@@ -45,12 +45,14 @@ for(const diff of [{profile:'Регуляр'},{bet:36},{turn:0,bet:12}]){
  const other=R.build({...sample,...diff});
  assert.notDeepEqual(spot.range,other.range);
 }
-const results={},times=[];
+const moves={},results={},times=[];
 for(let i=0;i<300;i++){
  const start=performance.now(), s=R.generate(rand), a=R.solve(s);
  times.push(performance.now()-start);
  assert.ok(R.sensitivity(s).stable);
- assert.ok(s.bet<=90 && s.bet>0 && s.pot===6+2*(s.flop+s.turn));
+ for(const m of [s.flopMove,s.turnMove]) moves[m]=(moves[m]||0)+1;
+ assert.equal(s.stack,100-s.pot/2);
+ assert.ok(s.bet<=s.stack && s.bet>0 && s.pot===6+2*(s.flop+s.turn));
  assert.equal(s.range.length,990);
  let sum=0,total=0;
  const hero=reference([...s.board,...s.hero]);
@@ -66,15 +68,15 @@ for(let i=0;i<300;i++){
 }
 assert.ok(results.fold && results.call);
 times.sort((a,b)=>a-b);
-console.log(results,'ms median/p95',times[150],times[285]);
+console.log(moves,results,'ms median/p95',times[150],times[285]);
 
 {
  const input={board:[36,8,45,11,37],hero:[25,50],flop:0,turn:0,bet:6,profile:'Маньяк'};
  const {cases,stable}=R.sensitivity(input);
  assert.equal(stable,false);
  assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
- assert.deepEqual(cases.map(c=>c.best),['fold','fold','call']);
- assert.ok(Math.abs(cases[0].ev+2.29658285)<1e-7);
+ assert.deepEqual(cases.map(c=>c.best),['fold','call','call']);
+ assert.ok(Math.abs(cases[0].ev+1.49181460)<1e-7);
  const lead=R.leadProbability(input);
  assert.ok(lead>0 && lead<1 && lead>R.leadProbability({...input,bluffScale:0.5}));
  assert.throws(()=>R.sensitivity({...input,bet:undefined}));
@@ -151,4 +153,38 @@ console.log(results,'ms median/p95',times[150],times[285]);
    const p=[0,6,12].reduce((sum,t)=>sum+R.test.btnAction(r.second,t,3),0);
    assert.ok(Math.abs(p-1)<1e-12);
  }
+}
+
+for(const m of ['check','lead','call','raise']) assert.ok(moves[m]>0);
+{
+ const paths=half=>[['check',0],['lead',half],['call',half],['raise',3*half]];
+ const input={...sample,bet:undefined};
+ for(const [flopMove,flop] of paths(3)){
+   const half=3+flop;
+   for(const [turnMove,turn] of [...paths(half),['call',2*half]]){
+     const x={...input,flop,turn,flopMove,turnMove};
+     const s=R.build(x,()=>.999999);
+     assert.equal(s.stack*2+s.pot,200);
+     assert.ok(s.bet<=s.stack);
+     assert.ok(s.range.every(r=>r.weight>0));
+     const forecast=R.publicForecast(x);
+     for(const {size,probability} of forecast.bySize){
+       assert.equal(probability===0,size*s.pot>s.stack);
+     }
+   }
+ }
+ const raised={...input,flop:9,flopMove:'raise',turn:36,turnMove:'raise'};
+ assert.throws(()=>R.build({...raised,bet:64}));
+ assert.throws(()=>R.build({...raised,flop:3}));
+ assert.notDeepEqual(R.build({...input,flop:3,turn:0,flopMove:'lead',bet:6}).range,
+   R.build({...input,flop:3,turn:0,flopMove:'call',bet:6}).range);
+ const play=(...rolls)=>R.test.playStreet([0,5,10],[48,49],[1,2],1,undefined,()=>rolls.shift());
+ assert.deepEqual(play(0,0),{move:'lead',amount:3});
+ assert.deepEqual(play(.99,0),{move:'check',amount:0});
+ assert.deepEqual(play(.99,.99,0,0),{move:'raise',amount:9});
+ assert.deepEqual(play(.99,.99,.5),{move:'call',amount:3});
+ assert.equal(play(.99,.99,.999),null);
+ assert.equal(play(.99,.99,0,.999),null);
+ assert.equal(play(0,.999),null);
+ assert.equal(R.describe('raise',9),'BB чек, ты ставишь 3 ББ, BB рейз до 9 ББ, ты колл');
 }
