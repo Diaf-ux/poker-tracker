@@ -22,7 +22,7 @@
 </section>
 <div class="prompt"><strong id="subtitle"></strong><span id="base-pot"></span></div>
 <div class="buttons" id="buttons"><button class="fold" id="fold">Фолд</button><button class="call" id="call"></button><button id="raise" hidden></button></div>
-<section id="result" class="result" aria-live="polite" hidden><div class="eyebrow">РАЗБОР РЕШЕНИЯ</div><h2 id="result-title"></h2><div id="coach"></div><p id="tally"></p><details id="compare" hidden>
+<section id="result" class="result" aria-live="polite" hidden><div class="eyebrow">РАЗБОР РЕШЕНИЯ</div><h2 id="result-title"></h2><div id="coach"></div><p id="tally"></p><details id="compare">
 <summary>А что, если…</summary>
 <small>Карты и прошлые ходы те же. Счёт не изменится.</small>
 <div class="compare-controls"><label>Соперник<select id="compare-profile"></select></label><label>Ставка BB<select id="compare-size"></select></label></div>
@@ -279,8 +279,37 @@ function answer(choice){
     const fact=PokerCoach.blocker(task);
     if(fact){el('blockers').textContent=fact;el('blocker-panel').hidden=false}
   }catch(error){console.warn(error)}
-  try{TrainerCompare.init(task,choice)}catch(error){console.warn(error)}
+  initComparison(task,choice);
   el('result').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function initComparison(current,choice){
+  const panel=el('compare');
+  panel.hidden=false;
+  const controls=panel.querySelector('.compare-controls');
+  const status=el('compare-status');
+  const reset=el('compare-reset');
+  function init(){
+    if(task!==current||!answered)return;
+    try{
+      TrainerCompare.init(current,choice);
+      controls.style.display='';
+      reset.hidden=false;
+    }catch(error){
+      console.warn(error);
+      panel.hidden=false;
+      controls.style.display='none';
+      reset.hidden=true;
+      status.textContent='Не удалось загрузить сравнение. Обнови страницу.';
+    }
+  }
+  if(typeof TrainerCompare!=='undefined')return init();
+  controls.style.display='none';
+  reset.hidden=true;
+  status.textContent='Загружаю сравнение…';
+  const retry=document.createElement('script');
+  retry.src='compare.js?v=2';
+  retry.onload=retry.onerror=init;
+  document.head.appendChild(retry);
 }
 function restart(){marks.length=0;index=score=0;render();window.scrollTo(0,0)}
 el('fold').onclick=()=>answer('fold');
