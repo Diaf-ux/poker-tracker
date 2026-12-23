@@ -47,7 +47,7 @@ for(const diff of [{profile:'Регуляр'},{bet:36},{turn:0,bet:12}]){
 }
 const moves={},results={},times=[];
 for(let i=0;i<300;i++){
- const start=performance.now(), s=R.generate(rand), a=R.solve(s);
+ const start=performance.now(), s=R.generate(rand,{}), a=R.solve(s);
  times.push(performance.now()-start);
  assert.ok(R.sensitivity(s).stable);
  for(const m of [s.flopMove,s.turnMove]) moves[m]=(moves[m]||0)+1;
