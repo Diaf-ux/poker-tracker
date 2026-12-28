@@ -15,14 +15,18 @@ const PreflopLesson=(()=>{
     let s=P.start({depth,open,players:{[rival]:profile}});
     const act=a=>{s=P.step(s,a)};
     const until=seat=>{while(s.queue[0]!==seat)act('fold')};
-    if(kind===0)until(pick(['UTG','HJ','CO','BTN'],r));
+    const prepareOpen=pos=>{
+      s=P.start({depth,open,players:{...P.followers(pos,r),BB:profile}});
+      until(pos);
+    };
+    if(kind===0)prepareOpen(pick(['UTG','HJ','CO','BTN'],r));
     if(kind===1||kind===4){
       const n=pick([1,2,3],r);
       for(let i=0;i<n;i++)act('limp');
       until(kind===1?'BTN':'BB');
     }
     if(kind===2||kind===3){
-      until(kind===2?rival:pick(['HJ','CO','BTN'],r));
+      if(kind===2)until(rival);else prepareOpen(pick(['HJ','CO','BTN'],r));
       act('open');until('BB');
       if(kind===3)act('threeBet');
     }
@@ -62,7 +66,7 @@ const PreflopLesson=(()=>{
     const hand=h.length===2?'Карманная пара':h.endsWith('s')?'Одномастные карты':'Разномастные карты';
     const behind=s.queue.length-1;
     const context=[
-      'До тебя никто не вошёл. После тебя ходят ещё '+behind+' игроков. Чем их больше, тем выше шанс встретить сильную руку.',
+      'До тебя никто не вошёл. Игроков за тобой осталось '+behind+'. Чем их больше, тем выше шанс встретить сильную руку.',
       'В банк уже вошли по 1 ББ. Лимп позволяет дёшево посмотреть флоп, если блайнды не повысят. Рейз может сократить число соперников.',
       'Ты уже поставил 1 ББ. Чтобы увидеть флоп, нужно добавить '+fmt(c.call)+' ББ. После колла торги закончатся, но на флопе ты ходишь первым.',
       'Ты уже вложил '+fmt(c.paid)+' ББ. BB повысил до '+fmt(s.price)+' ББ. Колл стоит ещё '+fmt(c.call)+' ББ. На флопе первым ходит BB.',
@@ -79,6 +83,29 @@ const PreflopLesson=(()=>{
         'Одномастный туз может собрать старший флеш. Но если на стол выйдет туз, соперник с тузом и старшей второй картой может тебя обыграть.':
         'Рейз может забрать блайнды сразу. Если за тобой часто повышают, фолд помогает избежать дорогого продолжения.';
       tips[1]=detail+' В нашей модели и рейз, и фолд встречаются хотя бы в четверти случаев. Оба хода сохраняют комбо без очков.';
+    }
+    if(kind===0){
+      const seats=s.queue.slice(1);
+      const regular={...s.players};
+      for(const pos of seats)regular[pos]='Регуляр';
+      const rate=players=>P.weights({...s,players},...hero).open;
+      const base=rate(regular);
+      const shifts=seats.map(pos=>{
+        const profile=s.players[pos]||'Регуляр';
+        return {pos,profile,delta:rate({...regular,[pos]:profile})-base};
+      });
+      const strongest=shifts.filter(x=>x.delta*(freq.open-base)>0)
+        .sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta))[0];
+      if(strongest){
+        const {pos,profile,delta}=strongest;
+        const why=profile==='Осторожный'?'чаще сбрасывает, поэтому проще забрать блайнды':
+          ['Маньяк','Агрессивный'].includes(profile)?'чаще повышает в ответ, поэтому открывать спорные руки рискованнее':
+          delta>0?'часто уравнивает, и с этой рукой можно получить колл от руки слабее':
+          'часто уравнивает, поэтому забрать банк без флопа сложнее';
+        tips.push(profile+' на '+pos+' '+why+'. Если бы за тобой были только регуляры, модель открывала бы эту руку в '+fmt(100*base)+'% случаев. За этим столом — '+fmt(100*freq.open)+'%.');
+      }else if(seats.some(pos=>s.players[pos]&&s.players[pos]!=='Регуляр')){
+        tips.push('С этой рукой частота открытия такая же, как за столом из регуляров.');
+      }
     }
     // Replay the public line at another sizing only if our earlier action
     // remains supported with this holding. No alternative EV is implied.

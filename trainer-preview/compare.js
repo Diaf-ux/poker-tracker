@@ -60,7 +60,7 @@ const TrainerCompare=(()=>{
       status.textContent='Не удалось пересчитать. Выбери другой вариант или верни исходный.';
     }
     try{
-      const w=worker=new Worker('compare-worker.js?v=3');
+      const w=worker=new Worker('compare-worker.js?v=4');
       w.onmessage=({data})=>{
         if(w!==worker)return;
         if(data.error)return failed();

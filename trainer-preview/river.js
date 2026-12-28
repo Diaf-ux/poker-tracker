@@ -1,7 +1,7 @@
 // Card ids: rank * 4 + suit. Higher scores win, including all kickers.
 const River = (() => {
   const PF=typeof module==='undefined'?Preflop:require('./preflop.js');
-  const currentModel='postflop-15',previousModel='postflop-14',legacyModel='postflop-13';
+  const currentModel='postflop-16',staticModel='postflop-15',previousModel='postflop-14',legacyModel='postflop-13';
   const ranks = '23456789TJQKA', suits = '♣♦♥♠';
   const face = c => ranks[c >> 2] + suits[c % 4];
   const deck = Array.from({length:52}, (_,i)=>i);
@@ -181,25 +181,32 @@ const River = (() => {
   // precisely the actions taken by each player, before seeing any board.
   const paths=new Map(),priors=new WeakMap();
   function preflop({position='HU',depth=100,open=3,threeBet=false,profile='Регуляр',
-                    model=currentModel,limpers=0,fourBet=false}={}){
+                    model=currentModel,behind={},limpers=0,fourBet=false}={}){
     const legacy=model===legacyModel;
-    if(![legacyModel,previousModel,currentModel].includes(model)||!['HU','BTN','CO','HJ'].includes(position)||
+    if(![legacyModel,previousModel,staticModel,currentModel].includes(model)||!['HU','BTN','CO','HJ'].includes(position)||
        ![50,100,200].includes(depth)||!(legacy?[2.5,3]:[2.5,3,5,10]).includes(open)||
        typeof threeBet!=='boolean'||typeof fourBet!=='boolean'||(fourBet&&!threeBet)||
        !Number.isInteger(limpers)||limpers<0||limpers>({HU:0,HJ:1,CO:2,BTN:3})[position]||
        (legacy&&(limpers||fourBet))||!Object.hasOwn(profiles,profile))throw Error('Invalid preflop');
+    const adaptive=model===currentModel&&position!=='HU'&&!limpers;
+    const seats=adaptive?PF.followers(position):{};
+    if(!behind||typeof behind!=='object'||Array.isArray(behind))throw Error('Invalid seats');
+    for(const [seat,name] of Object.entries(behind)){
+      if(!Object.hasOwn(seats,seat)||!PF.profiles.includes(name))throw Error('Invalid player behind');
+      seats[seat]=name;
+    }
     const dead=position==='HU'?0:.5+limpers;
     if(legacy){
       if(profile==='Любитель')throw Error('Profile not in legacy model');
       const invested=threeBet ? (depth===50 ? open*3.5 : open*4) : open;
       return {model,position,depth,open,threeBet,dead,invested,base:2*invested+dead};
     }
-    const key=[model,position,depth,open,threeBet,profile,limpers,fourBet].join('/');
+    const key=[model,position,depth,open,threeBet,profile,limpers,fourBet,...Object.values(seats)].join('/');
     if(paths.has(key))return paths.get(key);
     const hu=position==='HU',hero=hu?'BTN':position;
-    const players={BB:profile};
+    const players={...seats,BB:profile};
     for(const seat of ['UTG','HJ','CO'].slice(0,limpers))players[seat]='Любитель';
-    let line=PF.start({previous:model===previousModel,format:hu?'HU':'6max',depth,open,players});
+    let line=PF.start({adapt:adaptive,previous:model===previousModel,format:hu?'HU':'6max',depth,open,players});
     const play=move=>{line=PF.step(line,move)};
     for(let i=0;line.queue[0]!==hero;i++)play(i<limpers?'limp':'fold');
     play(limpers?'isolate':'open');
@@ -213,7 +220,7 @@ const River = (() => {
     const invested=line.price,base=line.history.at(-1).pot;
     if(line.queue.length||line.active.length!==2||base!==2*invested+dead||invested>=depth)
       throw Error('No heads-up postflop');
-    const p=Object.freeze({model,position,depth,open,threeBet,limpers,fourBet,opened,reraised,dead,invested,base,profile});
+    const p=Object.freeze({model,position,depth,open,threeBet,limpers,fourBet,opened,reraised,dead,invested,base,profile,...(adaptive?{behind:Object.freeze(seats)}:{})});
     const compile=pos=>{
       const w=new Float64Array(52*52);
       for(const {cards:[a,b],weight} of PF.range(line,pos))w[52*a+b]=w[52*b+a]=weight;
@@ -234,7 +241,8 @@ const River = (() => {
     const r=amount*(depth===50?3.5:4);
     const threeBet=random()<(allIn ? .75:profiles[profile].threeBetMix)&&r*2<depth;
     const fourBet=threeBet&&r*2.25*2<depth&&random()<.12;
-    return preflop({position,depth,open,limpers,threeBet,fourBet,profile});
+    const behind=position!=='HU'&&!limpers?PF.followers(position,random):{};
+    return preflop({position,depth,open,limpers,threeBet,fourBet,profile,behind});
   }
   // Relative frequencies for the observed opening and defense, not solver data.
   function ipWeight(p,a,b){
@@ -421,7 +429,7 @@ const River = (() => {
   let lastKey;
   const cached=new Map();
   function publicRows(board,flop,turn,fm,tm,p,policy){
-    const key=[...board,flop,turn,fm,tm,p.position,p.open,p.depth,p.threeBet,p.model,p.profile,p.limpers,p.fourBet].join(',');
+    const key=[...board,flop,turn,fm,tm,p.position,p.open,p.depth,p.threeBet,p.model,p.profile,p.limpers,p.fourBet,...Object.values(p.behind??{})].join(',');
     if(key!==lastKey){
       cached.clear();
       lastKey=key;
@@ -1058,7 +1066,7 @@ const River = (() => {
     return flopBet({...p,profile,board:[0,5,39],hero:[44,48],bet:betAmount(p.base,1/3)},null,preview);
   }
   const testHooks=typeof module==="undefined"?{}:{test:{riverBranches,streetInfo,leadChance,profiles,draw,missedFactor,removal,historyRows,btnAction,playStreet,bbLikelihood,response,preflop,ipWeight,bbWeight}};
-  return {...testHooks,currentModel,previousModel,legacyModel,raisePlan,flopBet,generateFlop,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  return {...testHooks,currentModel,staticModel,previousModel,legacyModel,raisePlan,flopBet,generateFlop,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 

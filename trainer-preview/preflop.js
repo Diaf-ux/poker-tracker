@@ -2,7 +2,7 @@
 // All strategic frequencies are authored priors, not solved EVs.
 const Preflop = (() => {
   'use strict';
-  const version='home-cash-3', ranks='AKQJT98765432';
+  const version='home-cash-4', ranks='AKQJT98765432';
   const sizes=[2.5,3,5,10], depths=[50,100,200];
   const six=['UTG','HJ','CO','BTN','SB','BB'];
   // Relative entry thresholds: rows/columns A..2; suited above diagonal.
@@ -51,13 +51,13 @@ const Preflop = (() => {
   const mix=(score,limit,width=4)=>clamp(.5+(limit-score)/(2*width));
   const round=x=>Math.round(x*100)/100;
   const sum=a=>round(a.reduce((x,y)=>x+y,0));
-  function start({format='6max',depth=100,open=3,players={},previous=false}={}){
+  function start({format='6max',depth=100,open=3,players={},previous=false,adapt=true}={}){
     if(!depths.includes(depth)||!sizes.includes(open)||!['6max','HU'].includes(format))throw Error('Unsupported preset');
     const seats=format==='HU'?['BTN','BB']:six.slice();
     for(const [seat,name] of Object.entries(players))
       if(!seats.includes(seat)||!names.includes(name))throw Error('Invalid player');
     const paid=seats.map((_,i)=>i===seats.length-1?1:i===seats.length-2 ? .5 : 0);
-    return {version,previous,format,depth,open,seats,players:{...players},paid,active:seats.slice(),
+    return {version,previous,adapt,format,depth,open,seats,players:{...players},paid,active:seats.slice(),
       queue:seats.slice(),price:1,lastRaise:1,raises:0,limpers:0,callers:0,aggressor:null,history:[]};
   }
   function context(s){
@@ -139,6 +139,28 @@ const Preflop = (() => {
     });
     return [pos,row];
   }));
+  // Other seats between opener and BB. BB is always provided separately.
+  function followers(pos,random){
+    if(!six.includes(pos))throw Error('Unknown opener');
+    return Object.fromEntries(six.slice(six.indexOf(pos)+1,-1).map(seat=>
+      [seat,random?names[Math.floor(random()*names.length)]:'Регуляр']));
+  }
+  // Teaching adjustments in percentage points, not empirical frequencies.
+  // Strong high cards/pairs can benefit from calls. Weak steals cannot.
+  function adjustment(s,c,h){
+    if(!s.adapt||s.previous||c.hu||s.raises||s.limpers||h.score<=6)return 0;
+    const value=h.pair&&h.i<=7 || h.i<=1&&h.j<=4;
+    let points=0;
+    for(const seat of s.queue.slice(1)){
+      const style=s.players[seat]||'Регуляр';
+      const factor=seat==='BB'?1:seat==='SB'?.65:.8;
+      const change=style==='Осторожный'?12:style==='Маньяк'?-20:
+        style==='Агрессивный'?-12:style==='Телефон'?(value?10:-10):
+        style==='Любитель'?(value?6:-5):0;
+      points+=factor*change;
+    }
+    return Math.max(-30,Math.min(25,Math.round(points)))/100;
+  }
   function opening(s,c,h,loose,deep){
     const tier=openings[c.pos].get(h.name);
     // Positive margin above 1 keeps premiums open even for large sizes.
@@ -147,7 +169,10 @@ const Preflop = (() => {
       Math.min(0,(22-h.score)/20);
     const price=({2.5:0,3:.1,5:.45,10:.9})[s.open]-(c.sb?.1:0);
     const depth=deep*(h.spec?.3:h.suited?.1:0);
-    return clamp(Math.round((base+depth-price+loose/25)*100)/100);
+    const raw=base+depth-price+loose/25;
+    // Do not turn a hand outside the baseline range into an automatic steal.
+    const delta=raw>0 ? adjustment(s,c,h) : 0;
+    return clamp(Math.round((raw+delta)*100)/100);
   }
   function policy(s,c,h){
     const [loose,limp,over,defend,agg,trap]=profiles[c.profile];
@@ -259,6 +284,6 @@ const Preflop = (() => {
     }
     return {state,cards,pot:sum(state.paid)};
   }
-  return {version,start,step,context,weights,matrix,name,range,sample,deal,profiles:names.slice()};
+  return {version,followers,start,step,context,weights,matrix,name,range,sample,deal,profiles:names.slice()};
 })();
 if(typeof module!=='undefined')module.exports=Preflop;

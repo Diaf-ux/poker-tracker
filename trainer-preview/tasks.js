@@ -25,7 +25,7 @@ const PokerTasks=(engine=>{
   }
   function specFor(mode,s){
     return {version,model:s.model??model,mode,profile:s.profile,position:s.position,depth:s.depth,
-      open:s.open,threeBet:s.threeBet,...(s.model===engine.legacyModel?{}:{limpers:s.limpers??0,fourBet:s.fourBet??false}),hero:s.hero.slice(),board:s.board.slice(),
+      open:s.open,threeBet:s.threeBet,...(s.behind?{behind:{...s.behind}}:{}),...(s.model===engine.legacyModel?{}:{limpers:s.limpers??0,fourBet:s.fourBet??false}),hero:s.hero.slice(),board:s.board.slice(),
       flop:s.flop,flopMove:s.flopMove,turn:s.turn??null,turnMove:s.turnMove??null,bet:s.bet};
   }
   function assemble(mode,s,r){
@@ -83,7 +83,7 @@ const PokerTasks=(engine=>{
     return assemble(mode,s,s.solution??engine.solve(s));
   }
   function replay(spec){
-    if(spec.version!==version||![engine.legacyModel,engine.previousModel,model].includes(spec.model)||!Number.isFinite(spec.bet))
+    if(spec.version!==version||![engine.legacyModel,engine.previousModel,engine.staticModel,model].includes(spec.model)||!Number.isFinite(spec.bet))
       throw Error('Incompatible task');
     const a=adapter(spec.mode);
     const s=a.restore(spec);

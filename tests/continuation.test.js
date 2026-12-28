@@ -16,8 +16,12 @@ const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 let flips=0,positive=0,negative=0;
 for(const profile of Object.keys(R.notes)){
  const results=new Set();
- for(let i=0;i<20||(i<80&&results.size<2);i++){
-  const h=R.generateTurnBet(random,profile),s=h.solution;
+ // Preserve the original sample. Use an independent stream for rare
+ // branches so additional draws never change the next profile's sample.
+ let extraSeed=1;
+ const extra=()=>((extraSeed=(Math.imul(extraSeed,1664525)+1013904223)>>>0)/4294967296);
+ for(let i=0;i<20||(i<160&&results.size<2);i++){
+  const h=R.generateTurnBet(i<80?random:extra,profile),s=h.solution;
   assert.ok(h.stack>h.bet && [1/3,.5,2/3,1].some(x=>Math.round(x*h.pot*100)/100===h.bet));
   assert.equal(s.hands.length,1035);
   assert.equal(s.rivers.length,46);
