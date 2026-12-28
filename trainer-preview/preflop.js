@@ -2,7 +2,7 @@
 // All strategic frequencies are authored priors, not solved EVs.
 const Preflop = (() => {
   'use strict';
-  const version='home-cash-2', ranks='AKQJT98765432';
+  const version='home-cash-3', ranks='AKQJT98765432';
   const sizes=[2.5,3,5,10], depths=[50,100,200];
   const six=['UTG','HJ','CO','BTN','SB','BB'];
   // Relative entry thresholds: rows/columns A..2; suited above diagonal.
@@ -51,13 +51,13 @@ const Preflop = (() => {
   const mix=(score,limit,width=4)=>clamp(.5+(limit-score)/(2*width));
   const round=x=>Math.round(x*100)/100;
   const sum=a=>round(a.reduce((x,y)=>x+y,0));
-  function start({format='6max',depth=100,open=3,players={}}={}){
+  function start({format='6max',depth=100,open=3,players={},previous=false}={}){
     if(!depths.includes(depth)||!sizes.includes(open)||!['6max','HU'].includes(format))throw Error('Unsupported preset');
     const seats=format==='HU'?['BTN','BB']:six.slice();
     for(const [seat,name] of Object.entries(players))
       if(!seats.includes(seat)||!names.includes(name))throw Error('Invalid player');
     const paid=seats.map((_,i)=>i===seats.length-1?1:i===seats.length-2 ? .5 : 0);
-    return {version,format,depth,open,seats,players:{...players},paid,active:seats.slice(),
+    return {version,previous,format,depth,open,seats,players:{...players},paid,active:seats.slice(),
       queue:seats.slice(),price:1,lastRaise:1,raises:0,limpers:0,callers:0,aggressor:null,history:[]};
   }
   function context(s){
@@ -98,6 +98,57 @@ const Preflop = (() => {
       raises:s.raises+Number(raise),limpers:s.limpers+Number(action==='limp'),
       callers:raise?0:s.callers+Number(action==='call')};
   }
+  // Six-max first-in only. Consensus, split, situational and fringe.
+  // Empty cells fold at the reference depth. See docs/trainer-preflop.md.
+  const tiers={
+    UTG: [
+      'AA AKs AQs AJs ATs AKo KK KQs KJs KTs AQo QQ QJs JJ JTs TT 99 88 77',
+      'A9s A8s A7s A6s A5s A4s A3s A2s K9s K8s K7s KQo QTs Q9s AJo T9s',
+      'K6s K5s KJo ATo 66 55',
+      '',
+    ],
+    HJ: [
+      'AA AKs AQs AJs ATs A9s A8s AKo KK KQs KJs KTs AQo KQo QQ QJs QTs AJo JJ JTs TT T9s 99 88 77 66',
+      'A7s A6s A5s A4s A3s A2s K9s K8s K7s K6s Q9s Q8s KJo QJo J9s ATo KTo 55',
+      'K5s K4s QTo T8s A9o 98s 87s 44 33',
+      '',
+    ],
+    CO: [
+      'AA AKs AQs AJs ATs A9s A8s A7s A6s A5s A4s A3s A2s AKo KK KQs KJs KTs K9s K8s K7s K6s AQo KQo QQ QJs QTs Q9s AJo KJo JJ JTs J9s ATo TT T9s 99 98s 88 87s 77 76s 66 55 44',
+      'K5s K4s Q8s QJo J8s KTo QTo JTo T8s A9o A8o 33 22',
+      'K3s K2s Q7s Q6s J7s 97s 65s A5o 54s',
+      '',
+    ],
+    BTN: [
+      'AA AKs AQs AJs ATs A9s A8s A7s A6s A5s A4s A3s A2s AKo KK KQs KJs KTs K9s K8s K7s K6s K5s AQo KQo QQ QJs QTs Q9s Q8s Q7s Q6s Q5s AJo KJo QJo JJ JTs J9s J8s J7s J6s J5s ATo KTo QTo JTo TT T9s T8s T7s T6s A9o K9o J9o T9o 99 98s 97s A8o 88 87s 86s A7o 77 76s 75s 66 65s 55 54s 44 33 22',
+      'K4s K3s K2s Q4s Q3s Q9o 96s K8o 98o A6o A5o A4o A3o',
+      'Q2s J4s J3s T5s Q8o T8o 85s K7o 87o 74s 76o 64s 53s 43s A2o',
+      'T4s 95s J8o 97o',
+    ],
+    SB: [
+      'AA AKs AQs AJs ATs A9s A8s A7s A6s A5s A4s A3s A2s AKo KK KQs KJs KTs K9s K8s K7s K6s K5s AQo KQo QQ QJs QTs Q9s Q8s Q7s Q6s AJo KJo QJo JJ JTs J9s J8s J7s J6s ATo KTo QTo JTo TT T9s T8s T7s T6s A9o K9o Q9o J9o T9o 99 98s 97s A8o K8o 88 87s 86s A7o 77 76s A6o 66 65s A5o 55 54s A4o 44 A3o 33 22',
+      'K4s K3s K2s Q5s Q4s Q3s Q2s J5s T5s 96s 98o 75s 64s A2o',
+      'J4s J3s Q8o J8o T8o 85s K7o 87o 74s K6o 53s 43s',
+      '',
+    ],
+  };
+  const openings=Object.fromEntries(Object.entries(tiers).map(([pos,lists])=>{
+    const row=new Map();
+    lists.forEach((list,i)=>{
+      for(const name of list.split(' ').filter(Boolean))row.set(name,i);
+    });
+    return [pos,row];
+  }));
+  function opening(s,c,h,loose,deep){
+    const tier=openings[c.pos].get(h.name);
+    // Positive margin above 1 keeps premiums open even for large sizes.
+    const base=tier===0?1+Math.max(0,12-h.score)/12:
+      tier===1?.65:tier===2?.25:tier===3?.1:
+      Math.min(0,(22-h.score)/20);
+    const price=({2.5:0,3:.1,5:.45,10:.9})[s.open]-(c.sb?.1:0);
+    const depth=deep*(h.spec?.3:h.suited?.1:0);
+    return clamp(Math.round((base+depth-price+loose/25)*100)/100);
+  }
   function policy(s,c,h){
     const [loose,limp,over,defend,agg,trap]=profiles[c.profile];
     const deep=s.depth===50?-1:s.depth===200?1:0;
@@ -108,7 +159,7 @@ const Preflop = (() => {
       const penalty=({2.5:-1,3:0,5:4,10:10})[s.open];
       const limit=(c.hu?65:({UTG:17,HJ:21,CO:29,BTN:44,SB:35,BB:24})[c.pos])+loose-penalty;
       if(!s.limpers){
-        const open=mix(score,limit);
+        const open=c.hu||s.previous?mix(score,limit):opening(s,c,h,loose,deep);
         const share=premium?(limp||c.hu||c.sb?trap:0):(c.hu ? .22 : c.sb ? .28 : limp);
         enter=clamp(open+share*(1-open)*mix(score,limit+24,9));
         aggressive=open*(1-share);

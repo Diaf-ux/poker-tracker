@@ -1,7 +1,7 @@
 // Card ids: rank * 4 + suit. Higher scores win, including all kickers.
 const River = (() => {
   const PF=typeof module==='undefined'?Preflop:require('./preflop.js');
-  const currentModel='postflop-14',legacyModel='postflop-13';
+  const currentModel='postflop-15',previousModel='postflop-14',legacyModel='postflop-13';
   const ranks = '23456789TJQKA', suits = '♣♦♥♠';
   const face = c => ranks[c >> 2] + suits[c % 4];
   const deck = Array.from({length:52}, (_,i)=>i);
@@ -183,7 +183,7 @@ const River = (() => {
   function preflop({position='HU',depth=100,open=3,threeBet=false,profile='Регуляр',
                     model=currentModel,limpers=0,fourBet=false}={}){
     const legacy=model===legacyModel;
-    if(![legacyModel,currentModel].includes(model)||!['HU','BTN','CO','HJ'].includes(position)||
+    if(![legacyModel,previousModel,currentModel].includes(model)||!['HU','BTN','CO','HJ'].includes(position)||
        ![50,100,200].includes(depth)||!(legacy?[2.5,3]:[2.5,3,5,10]).includes(open)||
        typeof threeBet!=='boolean'||typeof fourBet!=='boolean'||(fourBet&&!threeBet)||
        !Number.isInteger(limpers)||limpers<0||limpers>({HU:0,HJ:1,CO:2,BTN:3})[position]||
@@ -194,12 +194,12 @@ const River = (() => {
       const invested=threeBet ? (depth===50 ? open*3.5 : open*4) : open;
       return {model,position,depth,open,threeBet,dead,invested,base:2*invested+dead};
     }
-    const key=[position,depth,open,threeBet,profile,limpers,fourBet].join('/');
+    const key=[model,position,depth,open,threeBet,profile,limpers,fourBet].join('/');
     if(paths.has(key))return paths.get(key);
     const hu=position==='HU',hero=hu?'BTN':position;
     const players={BB:profile};
     for(const seat of ['UTG','HJ','CO'].slice(0,limpers))players[seat]='Любитель';
-    let line=PF.start({format:hu?'HU':'6max',depth,open,players});
+    let line=PF.start({previous:model===previousModel,format:hu?'HU':'6max',depth,open,players});
     const play=move=>{line=PF.step(line,move)};
     for(let i=0;line.queue[0]!==hero;i++)play(i<limpers?'limp':'fold');
     play(limpers?'isolate':'open');
@@ -1058,7 +1058,7 @@ const River = (() => {
     return flopBet({...p,profile,board:[0,5,39],hero:[44,48],bet:betAmount(p.base,1/3)},null,preview);
   }
   const testHooks=typeof module==="undefined"?{}:{test:{riverBranches,streetInfo,leadChance,profiles,draw,missedFactor,removal,historyRows,btnAction,playStreet,bbLikelihood,response,preflop,ipWeight,bbWeight}};
-  return {...testHooks,currentModel,legacyModel,raisePlan,flopBet,generateFlop,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  return {...testHooks,currentModel,previousModel,legacyModel,raisePlan,flopBet,generateFlop,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 

@@ -45,10 +45,16 @@ const PreflopLesson=(()=>{
   function primary(freq){
     return Object.keys(freq).reduce((a,b)=>freq[a]>=freq[b]?a:b);
   }
+  // The cut-off is a teaching rule, not an EV estimate.
+  function borderline(t){
+    return t.kind===0&&t.freq.open>=.25&&t.freq.fold>=.25;
+  }
   function grade(t,a){
     if(!t.actions.includes(a))throw Error('Illegal action');
     const best=primary(t.freq);
-    return {best,good:t.freq[a]===t.freq[best]?true:t.freq[a]>0?null:false};
+    const mixed=borderline(t);
+    const neutral=mixed&&(a==='open'||a==='fold');
+    return {best,mixed,neutral,good:neutral?null:t.freq[a]===t.freq[best]?true:t.freq[a]>0?null:false};
   }
   function explain(t,fmt){
     const {state:s,c,hero,freq,kind}=t;
@@ -68,6 +74,12 @@ const PreflopLesson=(()=>{
       best==='call'?'Модель чаще уравнивает ставку и оставляет решение о дальнейшем риске до флопа.':
       'Модель чаще повышает до '+fmt(c.to)+' ББ. Если все сбросят, ты заберёшь банк сразу.';
     const tips=[hand+' · '+h+'. '+context,reason];
+    if(borderline(t)){
+      const detail=h[0]==='A'&&h.endsWith('s')?
+        'Одномастный туз может собрать старший флеш. Но если на стол выйдет туз, соперник с тузом и старшей второй картой может тебя обыграть.':
+        'Рейз может забрать блайнды сразу. Если за тобой часто повышают, фолд помогает избежать дорогого продолжения.';
+      tips[1]=detail+' В нашей модели и рейз, и фолд встречаются хотя бы в четверти случаев. Оба хода сохраняют комбо без очков.';
+    }
     // Replay the public line at another sizing only if our earlier action
     // remains supported with this holding. No alternative EV is implied.
     if(kind!==4){
@@ -80,7 +92,7 @@ const PreflopLesson=(()=>{
         }
         if(!valid)continue;
         const row=P.weights(alt,...hero),other=primary(row);
-        if(other===best||row[other]<=row[best])continue;
+        if(other===best||row[other]<=row[best]||borderline({...t,freq:row}))continue;
         const size=kind===3?'ты открыл до '+fmt(open)+' ББ, а BB повысил до '+fmt(alt.price):
           kind===2?s.aggressor+' открыл до '+fmt(open):'размер рейза был '+fmt(P.context(alt).to);
         tips.push('Если бы '+size+' ББ, первым выбором модели стал бы '+labels[other].toLowerCase()+' ('+fmt(row[other]*100)+'%).');

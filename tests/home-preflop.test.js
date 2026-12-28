@@ -23,7 +23,7 @@ assert.throws(()=>P.step(first,'check'));
 const hj=depth=>P.matrix(P.step(P.start({depth}),'fold'));
 assert.equal(hj(50).AA.open,1);
 for(const h of ['32s','A2o','72o'])assert.equal(hj(50)[h].open,0);
-assert(hj(50)['76s'].open<hj(100)['76s'].open);
+assert.equal(hj(50)['76s'].open,0);assert.equal(hj(100)['76s'].open,0);
 assert(hj(100)['76s'].open<hj(200)['76s'].open);
 const rfi=(s)=>Object.entries(P.matrix(s)).reduce((n,[k,w])=>n+w.open*combos[k].length,0)/1326;
 const opened=[2.5,3,5,10].map(open=>rfi(P.step(P.start({open}),'fold')));

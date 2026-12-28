@@ -20,7 +20,8 @@ for(const profile of P.profiles)for(let i=0;i<20;i++){
     for(const a of t.actions){
       P.step(s,a);
       const {good}=L.grade(t,a);
-      assert.equal(good,freq[a]===Math.max(...Object.values(freq))?true:freq[a]>0?null:false);
+      const mixed=kind===0&&freq.open>=.25&&freq.fold>=.25&&a!=='limp';
+      assert.equal(good,mixed?null:freq[a]===Math.max(...Object.values(freq))?true:freq[a]>0?null:false);
       answers.add(good);
       if(good)seen.add(a);
     }
@@ -31,3 +32,24 @@ for(const profile of P.profiles)for(let i=0;i<20;i++){
 assert.equal(answers.size,3);
 assert.deepEqual(seen,new Set(Object.keys(L.labels)));
 console.log(count,'lessons OK');
+const state=P.start({open:2.5,depth:100,players:{BB:'Агрессивный'}});
+const hero=[16,48],freq=P.weights(state,...hero);
+const a6={kind:0,state,c:P.context(state),hero,freq,actions:Object.keys(freq)};
+assert.equal(P.name(...hero),'A6s');
+assert.equal(L.grade(a6,'open').good,null);
+assert.equal(L.grade(a6,'fold').good,null);
+assert.equal(L.grade(a6,'limp').good,false);
+assert.match(L.explain(a6,String).join(' '),/оба хода/i);
+const m=P.matrix(state);
+for(const hand of ['QJo','J9s','98s','55'])assert(m[hand].fold>.5);
+for(const hand of ['AA','KK','AKs'])assert.equal(m[hand].open,1);
+for(const depth of [50,100,200]){
+  const states=[2.5,3,5,10].map(open=>P.start({open,depth}));
+  for(let i=0;i<5;i++){
+    const rows=states.map(P.matrix);
+    for(const h of Object.keys(rows[0])){
+      assert(rows.every((r,j)=>!j||r[h].open<=rows[j-1][h].open));
+    }
+    states.forEach((s,j)=>states[j]=P.step(s,'fold'));
+  }
+}

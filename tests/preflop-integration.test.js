@@ -5,7 +5,9 @@ const R=require('../trainer-preview/river');
 const {preflop,ipWeight,bbWeight}=R.test;
 const hj=preflop({position:'HJ',depth:50,open:3});
 assert.equal(ipWeight(hj,18,22),0);
-assert(ipWeight(preflop({...hj,depth:100}),18,22)>0);
+assert.equal(ipWeight(preflop({...hj,depth:100}),18,22),0);
+assert(ipWeight(preflop({...hj,depth:100,model:R.previousModel}),18,22)>0);
+assert.equal(ipWeight(preflop({...hj,depth:100}),18,22),0);
 assert(ipWeight(preflop({...hj,model:R.legacyModel}),18,22)>0);
 for(const profile of P.profiles){
   for(const [threeBet,fourBet] of [[false,false],[true,false],[true,true]]){
