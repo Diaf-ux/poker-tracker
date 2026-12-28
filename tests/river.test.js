@@ -71,7 +71,7 @@ times.sort((a,b)=>a-b);
 console.log(moves,results,'ms median/p95',times[150],times[285]);
 
 {
- const input={board:[36,8,45,11,37],hero:[25,50],flop:0,turn:0,bet:6,profile:'Маньяк'};
+ const input={model:'postflop-13',board:[36,8,45,11,37],hero:[25,50],flop:0,turn:0,bet:6,profile:'Маньяк'};
  const {cases,stable}=R.sensitivity(input);
  assert.equal(stable,false);
  assert.equal(cases[1].ev,R.solve(R.build(input)).ev);
@@ -83,7 +83,7 @@ console.log(moves,results,'ms median/p95',times[150],times[285]);
  assert.throws(()=>R.build({...input,bluffScale:-1}));
 }
 {
- const args={board:[36,8,45,11,37],profile:'Регуляр',flop:0,turn:0};
+ const args={model:'postflop-13',board:[36,8,45,11,37],profile:'Регуляр',flop:0,turn:0};
  const forecast=R.publicForecast(args);
  assert.deepEqual(forecast,R.publicForecast({...args,hero:[25,50]}));
  assert.ok(forecast.lead>0 && forecast.lead<1);
@@ -91,7 +91,7 @@ console.log(moves,results,'ms median/p95',times[150],times[285]);
  assert.throws(()=>R.build(args));
 }
 {
- const args={board:[36,8,45,11,37],profile:'Регуляр',flop:0,turn:0};
+ const args={model:'postflop-13',board:[36,8,45,11,37],profile:'Регуляр',flop:0,turn:0};
  const {lead,bySize}=R.publicForecast(args);
  const large=bySize.filter(x=>x.size>=1).reduce((s,x)=>s+x.probability,0)/lead;
  assert.ok(large>0.06 && large<0.11);
@@ -143,8 +143,8 @@ console.log(moves,results,'ms median/p95',times[150],times[285]);
  const second=R.build({...line,hero:ids('7h 8h')});
  // Changing hidden cards can remove hands and renormalize, never change BB policy.
  const index=new Map(second.range.map(r=>[r.cards.join(),r.weight]));
- const ratios=first.range.filter(r=>index.has(r.cards.join())).map(r=>r.weight/index.get(r.cards.join()));
- assert.ok(ratios.length>800 && Math.max(...ratios)-Math.min(...ratios)<1e-10);
+ const ratios=first.range.filter(r=>r.weight>0&&index.get(r.cards.join())>0).map(r=>r.weight/index.get(r.cards.join()));
+ assert.ok(ratios.length>100 && Math.max(...ratios)-Math.min(...ratios)<1e-10);
  const hands=[0,6,12].map(t=>R.test.historyRows(board,3,t));
  const target=ids('Ah As');
  const weights=hands.map(rs=>rs.find(r=>r.cards.join()===target.join()).weight);
@@ -166,7 +166,7 @@ for(const m of ['check','lead','call','raise']) assert.ok(moves[m]>0);
      const s=R.build(x,()=>.999999);
      assert.equal(s.stack*2+s.pot,200);
      assert.ok(s.bet<=s.stack);
-     assert.ok(s.range.every(r=>r.weight>0));
+     assert.ok(s.range.every(r=>r.weight>=0)&&s.range.some(r=>r.weight===0)&&s.range.some(r=>r.weight>0));
      const forecast=R.publicForecast(x);
      for(const {size,probability} of forecast.bySize){
        assert.equal(probability===0,size*s.pot>s.stack);
@@ -210,7 +210,7 @@ for(const m of ['check','lead','call','raise']) assert.ok(moves[m]>0);
      }
    }
  }
- const aa={board:[...board,13],hero:[49,51],profile:'Осторожный',depth:200,
+ const aa={model:'postflop-13',board:[...board,13],hero:[49,51],profile:'Осторожный',depth:200,
    flop:3,flopMove:'call',turn:18,turnMove:'raise',bet:24};
  const s=R.sensitivity(aa);
  assert.ok(s.cases.slice(0,3).every(c=>c.best==='call'));

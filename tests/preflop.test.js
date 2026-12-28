@@ -5,12 +5,12 @@ const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 const base={board:[33,38,29,40,18],hero:[42,28],profile:'Регуляр',flop:0,turn:0};
 const checked={};
 function validate(s){
-  const dead=s.position==='HU'?0:.5;
-  const investment=s.threeBet?s.open*(s.depth===50?3.5:4):s.open;
-  assert.equal(s.pot,2*(investment+s.flop+s.turn)+dead);
+  const dead=s.position==='HU'?0:.5+s.limpers;
+  const investment=Math.round((s.open+s.limpers)*(s.threeBet?(s.depth===50?3.5:4):1)*(s.fourBet?2.25:1)*100)/100;
+  assert.ok(Math.abs(s.pot-2*(investment+s.flop+s.turn)-dead)<1e-9);
   assert.equal(s.stack,s.depth-investment-s.flop-s.turn);
   assert.ok(s.bet>0 && s.bet<=s.stack);
-  assert.equal(s.pot+2*s.stack,2*s.depth+dead);
+  assert.ok(Math.abs(s.pot+2*s.stack-2*s.depth-dead)<1e-9);
   assert.equal(s.range.length,990);
   const a=R.solve(s);
   assert.ok(Math.abs(a.ev-(a.equity*(s.pot+2*s.bet)-s.bet))<1e-9);
@@ -55,7 +55,7 @@ if(process.argv[2]){
  const old=require(require('node:path').resolve(process.argv[2]));
  seed=123;
  for(let i=0;i<300;i++){
-   const a=old.generate(rand), b=R.build(a);
+   const a=old.generate(rand), b=R.build({...a,model:'postflop-13'});
    assert.deepEqual(b.range.map(h=>h.cards),a.range.map(h=>h.cards));
    for(const key of ['pot','bet','stack']) assert.equal(b[key],a[key]);
    assert.equal(old.solve(a).ev,R.solve(a).ev);

@@ -9,7 +9,7 @@ assert.ok(R.rank(spec.board.concat(r.foldExample))>R.rank(spec.board.concat(spec
 assert.match(C.explain(original,'fold').join(' '),/Смысл блефа/);
 assert.match(C.blocker(original),/24 из 426/);
 assert.equal(T.replay({...spec,bet:9.75}).solution.best,'fold');
-for(const profile of Object.keys(R.notes))for(const bet of [4.33,6.5,8.67,9.75,13,19.5]){
+for(const profile of Object.keys(R.notes).filter(n=>n!=='Любитель'))for(const bet of [4.33,6.5,8.67,9.75,13,19.5]){
  const t=T.replay({...spec,profile,bet});
  assert.deepEqual(t.spot.hero,spec.hero);
  assert.deepEqual(t.spot.board,spec.board);

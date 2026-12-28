@@ -60,7 +60,7 @@ const TrainerCompare=(()=>{
       status.textContent='Не удалось пересчитать. Выбери другой вариант или верни исходный.';
     }
     try{
-      const w=worker=new Worker('compare-worker.js?v=1');
+      const w=worker=new Worker('compare-worker.js?v=2');
       w.onmessage=({data})=>{
         if(w!==worker)return;
         if(data.error)return failed();
@@ -78,7 +78,7 @@ const TrainerCompare=(()=>{
     clear();original=task;choice=answer;
     const {spot:s,solution:r}=task;
     who.replaceChildren();size.replaceChildren();
-    for(const name of Object.keys(River.notes))who.add(new Option(name,name));
+    for(const name of Object.keys(River.notes))if(s.model!==River.legacyModel||name!=='Любитель')who.add(new Option(name,name));
     if(task.spec.mode==='turn-all-in')size.add(new Option('Олл-ин · '+fmt(s.bet)+' ББ',s.bet));
     else for(const ratio of [1/3,.5,2/3,.75,1,1.5]){
       const bet=Math.round(s.pot*ratio*100)/100;

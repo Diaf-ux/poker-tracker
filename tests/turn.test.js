@@ -12,7 +12,7 @@ for(const h of r.hands){
  let score=0;
  for(let c=0;c<52;c++){
    if([...x.hero,...x.board,...h.cards].includes(c))continue;
-   const a=R.solve({hero:x.hero,board:[...x.board,c],range:[h],pot:s.pot,bet:s.bet});
+   const a=R.solve({hero:x.hero,board:[...x.board,c],range:[{...h,weight:1}],pot:s.pot,bet:s.bet});
    ev+=h.weight*a.ev/44;score+=a.equity;n++;
  }
  near(score/44,h.equity);

@@ -1,4 +1,4 @@
-importScripts('river.js?v=16','tasks.js?v=6','coach.js?v=3');
+importScripts('preflop.js?v=2','river.js?v=17','tasks.js?v=7','coach.js?v=4');
 onmessage=({data})=>{
   try{
     const task=PokerTasks.replay(data.spec);

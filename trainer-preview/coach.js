@@ -32,14 +32,15 @@ const PokerCoach=(engine=>{
         const rows=s.hands.filter(h=>h.cards.some(c=>(c>>2)===i));
         if(!rows.length||rows.some(h=>h.outcome>=0))return null;
         return {name,mass:rows.reduce((v,h)=>v+h.weight,0)};
-      }).filter(Boolean).sort((a,b)=>b.mass-a.mass);
+      }).filter(t=>t?.mass>0).sort((a,b)=>b.mass-a.mass);
       if(threats.length&&s.loss>.25){
         const list=threats.slice(0,2).map(t=>t.name).join(' или ');
         return start+'Если у соперника есть '+list+', он уже впереди.';
       }
-      const wins=s.hands.filter(h=>h.outcome>0).sort((a,b)=>b.weight-a.weight);
-      const losses=s.hands.filter(h=>h.outcome<0).sort((a,b)=>b.weight-a.weight);
+      const wins=s.hands.filter(h=>h.weight>0&&h.outcome>0).sort((a,b)=>b.weight-a.weight);
+      const losses=s.hands.filter(h=>h.weight>0&&h.outcome<0).sort((a,b)=>b.weight-a.weight);
       const show=h=>h.cards.map(face).join(' ');
+      if(!losses.length)return start+'В диапазоне BB нет рук сильнее твоей.';
       if(wins.length)return start+'Например, ты бьёшь '+show(wins[0])+', но проигрываешь '+show(losses[0])+'.';
       return start+'На вскрытии ты не бьёшь ни одну возможную руку BB.';
     }

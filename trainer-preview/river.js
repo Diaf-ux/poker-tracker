@@ -1,5 +1,7 @@
 // Card ids: rank * 4 + suit. Higher scores win, including all kickers.
 const River = (() => {
+  const PF=typeof module==='undefined'?Preflop:require('./preflop.js');
+  const currentModel='postflop-14',legacyModel='postflop-13';
   const ranks = '23456789TJQKA', suits = '♣♦♥♠';
   const face = c => ranks[c >> 2] + suits[c % 4];
   const deck = Array.from({length:52}, (_,i)=>i);
@@ -52,7 +54,7 @@ const River = (() => {
     const hands=range.map(({cards,weight})=>{
       check([...board,...hero,...cards],9);
       const key=cards.slice().sort().join();
-      if(seen.has(key)||!Number.isFinite(weight)||weight<=0) throw Error('Invalid range');
+      if(seen.has(key)||!Number.isFinite(weight)||weight<0) throw Error('Invalid range');
       seen.add(key);
       const value=rank([...board,...cards]);
       const outcome=Math.sign(h-value);
@@ -60,6 +62,7 @@ const River = (() => {
       units+=(1+outcome)*weight; // win 2, split 1, loss 0
       return {cards,weight,outcome,value};
     });
+    if(!(total>0))throw Error('Empty probability mass');
     const finalPot=pot+2*bet;
     const ev=(units*finalPot-2*bet*total)/(2*total);
     return {hands,equity:units/(2*total),threshold:bet/finalPot,ev,
@@ -103,6 +106,14 @@ const River = (() => {
       flop:{lead:1.9,raise:1.9,callOdds:1.35,air:2.5},
       turn:{lead:1.8,probe:1.275,raise:1.75,callOdds:1.25,air:2.2},
       river:{bluff:2.5,value:1.15,large:1.35}
+    },
+    'Любитель':{
+      defense:{flop:{call:1.55,raise:.5},turn:{call:1.05,raise:.55},river:{checkCall:1.08,call:.9,raise:.62}},
+      overplay:.07,threeBetMix:.14,
+      note:'Часто заходит лимпом и смотрит флоп. Без попадания сдаётся на следующих улицах чаще Телефона.',
+      flop:{lead:.66,raise:.5,callOdds:1.55,air:1.1},
+      turn:{lead:.6,probe:.71,raise:.52,callOdds:1.05,air:.65},
+      river:{bluff:.36,value:.85,large:.78}
     },
     'Телефон':{
       defense:{flop:{call:2.8,raise:0.42},turn:{call:2.5,raise:0.38},river:{checkCall:2.5,call:2.15,raise:0.32}},
@@ -159,23 +170,75 @@ const River = (() => {
     if(d.flush || d.multiple) return .22;
     return d.straight ? .12 : .045;
   }
-  // Illustrative BTN policy. Only cards visible at the time of each action.
+  // Compatibility only: postflop-13 replay.
   function openBTN(a,b){
     const hi=b>>2,lo=a>>2;
     if(hi===lo || hi===12 || lo>=8) return .98;
     if(a%4===b%4) return hi>=10 || hi-lo<=3 ? .90 : .52;
     return hi>=10 || (hi>=7 && hi-lo<=2) ? .65 : .11;
   }
-  // Training presets. In six-max everyone except the opener and BB folds.
-  function preflop({position='HU',depth=100,open=3,threeBet=false}={}){
-    if(!['HU','BTN','CO','HJ'].includes(position)||![50,100,200].includes(depth)||
-       ![2.5,3].includes(open)||typeof threeBet!=='boolean') throw Error('Invalid preflop');
-    const dead=position==='HU'?0:.5;
-    const invested=threeBet ? (depth===50 ? open*3.5 : open*4) : open;
-    return {position,depth,open,threeBet,dead,invested,base:2*invested+dead};
+  // The curriculum selects a public path. Compile private priors from
+  // precisely the actions taken by each player, before seeing any board.
+  const paths=new Map(),priors=new WeakMap();
+  function preflop({position='HU',depth=100,open=3,threeBet=false,profile='Регуляр',
+                    model=currentModel,limpers=0,fourBet=false}={}){
+    const legacy=model===legacyModel;
+    if(![legacyModel,currentModel].includes(model)||!['HU','BTN','CO','HJ'].includes(position)||
+       ![50,100,200].includes(depth)||!(legacy?[2.5,3]:[2.5,3,5,10]).includes(open)||
+       typeof threeBet!=='boolean'||typeof fourBet!=='boolean'||(fourBet&&!threeBet)||
+       !Number.isInteger(limpers)||limpers<0||limpers>({HU:0,HJ:1,CO:2,BTN:3})[position]||
+       (legacy&&(limpers||fourBet))||!Object.hasOwn(profiles,profile))throw Error('Invalid preflop');
+    const dead=position==='HU'?0:.5+limpers;
+    if(legacy){
+      if(profile==='Любитель')throw Error('Profile not in legacy model');
+      const invested=threeBet ? (depth===50 ? open*3.5 : open*4) : open;
+      return {model,position,depth,open,threeBet,dead,invested,base:2*invested+dead};
+    }
+    const key=[position,depth,open,threeBet,profile,limpers,fourBet].join('/');
+    if(paths.has(key))return paths.get(key);
+    const hu=position==='HU',hero=hu?'BTN':position;
+    const players={BB:profile};
+    for(const seat of ['UTG','HJ','CO'].slice(0,limpers))players[seat]='Любитель';
+    let line=PF.start({format:hu?'HU':'6max',depth,open,players});
+    const play=move=>{line=PF.step(line,move)};
+    for(let i=0;line.queue[0]!==hero;i++)play(i<limpers?'limp':'fold');
+    play(limpers?'isolate':'open');
+    const opened=line.price;
+    while(line.queue[0]!=='BB')play('fold');
+    play(threeBet?'threeBet':'call');
+    const reraised=line.price;
+    for(let i=0;i<limpers;i++)play('fold');
+    if(threeBet)play(fourBet?'fourBet':'call');
+    if(fourBet)play('call');
+    const invested=line.price,base=line.history.at(-1).pot;
+    if(line.queue.length||line.active.length!==2||base!==2*invested+dead||invested>=depth)
+      throw Error('No heads-up postflop');
+    const p=Object.freeze({model,position,depth,open,threeBet,limpers,fourBet,opened,reraised,dead,invested,base,profile});
+    const compile=pos=>{
+      const w=new Float64Array(52*52);
+      for(const {cards:[a,b],weight} of PF.range(line,pos))w[52*a+b]=w[52*b+a]=weight;
+      return w;
+    };
+    priors.set(p,{ip:compile(hero),bb:compile('BB')});
+    if(paths.size>=24)paths.delete(paths.keys().next().value);
+    paths.set(key,p);
+    return p;
+  }
+  function presetFor(random,profile,allIn=false){
+    const pick=a=>a[Math.floor(random()*a.length)];
+    const position=pick(['HU','BTN','CO','HJ']),depth=pick(allIn?[50,50,100]:[50,100,200]);
+    // Lesson mix, not estimates of real table frequencies.
+    const open=pick([2.5,3,2.5,3,2.5,3,2.5,3,5,10]);
+    const limpers=position!=='HU'&&random()<.25?1+Math.floor(random()*({HJ:1,CO:2,BTN:3})[position]):0;
+    const amount=open+limpers;
+    const r=amount*(depth===50?3.5:4);
+    const threeBet=random()<(allIn ? .75:profiles[profile].threeBetMix)&&r*2<depth;
+    const fourBet=threeBet&&r*2.25*2<depth&&random()<.12;
+    return preflop({position,depth,open,limpers,threeBet,fourBet,profile});
   }
   // Relative frequencies for the observed opening and defense, not solver data.
   function ipWeight(p,a,b){
+    if(p.model!==legacyModel)return priors.get(p).ip[52*a+b];
     const base=openBTN(a,b),hi=b>>2,lo=a>>2;
     const premium=(hi===lo && hi>=10)||(hi===12 && lo>=11);
     const suited=a%4===b%4;
@@ -187,6 +250,7 @@ const River = (() => {
     return opening*flat*(speculative ? (p.depth===50 ? .65 : p.depth===200 ? 1.2 : 1) : 1);
   }
   function bbWeight(p,profile,a,b){
+    if(p.model!==legacyModel)return priors.get(p).bb[52*a+b];
     const hi=b>>2,lo=a>>2,suited=a%4===b%4;
     const premium=(hi===lo && hi>=10)||(hi===12 && lo>=11);
     const tight=p.position==='HJ' ? .65 : p.position==='CO' ? .82 : 1;
@@ -357,7 +421,7 @@ const River = (() => {
   let lastKey;
   const cached=new Map();
   function publicRows(board,flop,turn,fm,tm,p,policy){
-    const key=[...board,flop,turn,fm,tm,p.position,p.open,p.depth,p.threeBet].join(',');
+    const key=[...board,flop,turn,fm,tm,p.position,p.open,p.depth,p.threeBet,p.model,p.profile,p.limpers,p.fourBet].join(',');
     if(key!==lastKey){
       cached.clear();
       lastKey=key;
@@ -394,7 +458,7 @@ const River = (() => {
     if(publicOnly) hero=[];
     else {check(hero,2);check([...hero,...board],7);}
     if(!Number.isFinite(bluffScale)||bluffScale<0||bluffScale>10) throw Error("Invalid bluff scale");
-    const p=preflop(options);
+    const p=preflop({...options,profile});
     if(!Object.hasOwn(profiles,profile) || !validMove(fm,flop,p.base,false)||!validMove(tm,turn,p.base+2*flop,true)) throw Error('Invalid line');
     const pot=p.base+2*(flop+turn),stack=p.depth-p.invested-flop-turn;
     if(stack<betAmount(pot,sizes[0])) throw Error('No supported river bet');
@@ -466,8 +530,7 @@ const River = (() => {
     const profile=selected??pick(Object.keys(profiles));
     if(!Object.hasOwn(profiles,profile)) throw Error('Unknown profile');
     const style=profiles[profile];
-    const p=preflop(preset??{position:pick(['HU','BTN','CO','HJ']),depth:pick([50,100,200]),
-      open:pick([2.5,3]),threeBet:random()<style.threeBetMix});
+    const p=preset?preflop({...preset,profile,model:currentModel}):presetFor(random,profile);
     const ip=sampler((a,b)=>ipWeight(p,a,b)),oop=sampler((a,b)=>bbWeight(p,profile,a,b));
     for(let attempt=0;attempt<512;attempt++){
       const hero=ip(random),bb=oop(random);
@@ -491,7 +554,8 @@ const River = (() => {
       if(robust(spot,ev)) return spot;
     }
     // Keep the requested position and stack even with a degenerate RNG.
-    for(const hero of [[42,28],[24,28],[44,28],[44,48]]){
+    for(const hero of [[44,48],[48,49],[44,45],[42,28],[24,28],[44,28]]){
+      if(!ipWeight(p,...hero))continue;
       const fallback=build({...p,hero,board:[33,38,29,40,18],profile,
         flop:0,turn:0,flopMove:'check',turnMove:'check',bet:betAmount(p.base,1/3)});
       const {ev}=solve(fallback);
@@ -700,7 +764,7 @@ const River = (() => {
         if(i===0&&river&&h.outcome<0){
           const chance=Math.max(0,1-rr-call),mass=chance*h.weight;
           betterFolds+=mass;
-          if(chance>=.5&&(!example||mass>example.mass))example={cards:h.cards, mass};
+          if(mass>0&&chance>=.5&&(!example||mass>example.mass))example={cards:h.cards, mass};
         }
         weights.push(call);
         v.sum+=w;v.call+=w*call;v.share+=w*call*equity;
@@ -823,8 +887,7 @@ const River = (() => {
     const profile=selected??pick(Object.keys(profiles)),style=profiles[profile];
     if(!Object.hasOwn(profiles,profile)) throw Error('Unknown profile');
     for(let attempt=0;attempt<80;attempt++){
-      const p=preflop({position:pick(['HU','BTN','CO','HJ']),depth:pick(ordinary?[50,100,200]:[50,50,100]),
-        open:pick([2.5,3]),threeBet:random()<(ordinary?style.threeBetMix:.75)});
+      const p=presetFor(random,profile,!ordinary);
       const ip=sampler((a,b)=>ipWeight(p,a,b)),oop=sampler((a,b)=>bbWeight(p,profile,a,b));
       for(let trial=0;trial<30;trial++){
         const hero=ip(random),bb=oop(random);
@@ -836,7 +899,7 @@ const River = (() => {
         const spr=(p.depth-p.invested-f.amount)/(p.base+2*f.amount);
         if(ordinary){
           const size=pick(earlySizes);
-          if(spr<=size)continue;
+          if(betAmount(p.base+2*f.amount,size)>=p.depth-p.invested-f.amount)continue;
           // Include missed hands so a raise can be a bluff.
           const s=turnBet({...p,profile,hero,board,flop:f.amount,flopMove:f.move,bet:betAmount(p.base+2*f.amount,size)});
           const r=s.solution;
@@ -850,8 +913,8 @@ const River = (() => {
         break;
       }
     }
-    if(ordinary)return turnBet({profile,board:[0,4,8,47],hero:[12,16],depth:100,flop:3,flopMove:'call',bet:6});
-    return turnAllIn({profile,board:[0,4,8,47],hero:[12,16],depth:50,threeBet:true,flop:10.5,flopMove:'call'});
+    if(ordinary)return turnBet({profile,board:[0,4,8,47],hero:[44,48],depth:100,flop:3,flopMove:'call',bet:6});
+    return turnAllIn({profile,board:[0,4,8,47],hero:[44,48],depth:50,threeBet:true,flop:10.5,flopMove:'call'});
   }
   function flopBet(input,raise,preview){
     const {board,hero,profile,bet}=input;
@@ -982,8 +1045,7 @@ const River = (() => {
   function generateFlop(random=Math.random,selected,preview){
     const pick=a=>a[Math.floor(random()*a.length)],profile=selected??pick(Object.keys(profiles));
     if(!Object.hasOwn(profiles,profile))throw Error('Unknown profile');
-    const p=preflop({position:pick(['HU','BTN','CO','HJ']),depth:pick([50,100,200]),
-      open:pick([2.5,3]),threeBet:random()<profiles[profile].threeBetMix});
+    const p=presetFor(random,profile);
     const ip=sampler((a,b)=>ipWeight(p,a,b)),oop=sampler((a,b)=>bbWeight(p,profile,a,b));
     for(let i=0;i<500;i++){
       const hero=ip(random),bb=oop(random);
@@ -991,12 +1053,12 @@ const River = (() => {
       const pool=deck.filter(c=>!hero.includes(c)&&!bb.includes(c));
       const board=Array.from({length:3},()=>pool.splice(Math.floor(random()*pool.length),1)[0]);
       if(random()<leadChance(streetInfo(board,bb),profiles[profile]))
-        return flopBet({...p,profile,hero,board,bet:betAmount(p.base,pick(earlySizes))},null,preview);
+        return flopBet({...p,profile,hero,board,bet:betAmount(p.base,pick(earlySizes.filter(x=>betAmount(p.base,x)<p.depth-p.invested)))},null,preview);
     }
-    return flopBet({...p,profile,board:[0,5,39],hero:[12,16],bet:p.base/2},null,preview);
+    return flopBet({...p,profile,board:[0,5,39],hero:[44,48],bet:betAmount(p.base,1/3)},null,preview);
   }
   const testHooks=typeof module==="undefined"?{}:{test:{riverBranches,streetInfo,leadChance,profiles,draw,missedFactor,removal,historyRows,btnAction,playStreet,bbLikelihood,response,preflop,ipWeight,bbWeight}};
-  return {...testHooks,raisePlan,flopBet,generateFlop,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
+  return {...testHooks,currentModel,legacyModel,raisePlan,flopBet,generateFlop,turnBet,generateTurnBet:(random,selected)=>generateTurn(random,selected,true),turnAllIn,generateTurn,notes,describe,publicForecast,face,rank,solve,generate,build,label,sensitivity,leadProbability};
 })();
 if(typeof module!=='undefined') module.exports=River;
 

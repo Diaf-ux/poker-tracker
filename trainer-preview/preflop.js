@@ -2,7 +2,7 @@
 // All strategic frequencies are authored priors, not solved EVs.
 const Preflop = (() => {
   'use strict';
-  const version='home-cash-1', ranks='AKQJT98765432';
+  const version='home-cash-2', ranks='AKQJT98765432';
   const sizes=[2.5,3,5,10], depths=[50,100,200];
   const six=['UTG','HJ','CO','BTN','SB','BB'];
   // Relative entry thresholds: rows/columns A..2; suited above diagonal.
@@ -129,11 +129,14 @@ const Preflop = (() => {
       if(s.raises===1){
         const limit=26+discount+defend+adjust-pressure-9*size+(h.spec?2:0)-s.callers*2;
         const value=mix(score,Math.max(2,7+adjust*.45-pressure*.55-size),3);
-        const bluff=blocker ? .22 : h.spec&&h.suited ? .065 : 0;
+        // Only suited connectors with enough playability can enter the bluff mix.
+        // Taper light 3-bets against large opens and with shallow stacks.
+        const candidate=h.spec&&h.suited&&h.score<=28;
+        const bluff=blocker ? .22 : candidate ? .065*clamp((s.depth/s.price-5)/20) : 0;
         aggressive=premium?1-trap:clamp((value*.85+bluff/(1+size))*agg);
         enter=Math.max(aggressive,mix(score,Math.max(3,limit),6));
       }else if(s.raises===2){
-        const limit=14+(c.ip?2:0)+defend*.45+adjust-(cold?7:0)-4*Math.log2(s.price/10)-(s.aggressor==='BB'?0:2);
+        const limit=14+(c.ip?2:0)+defend*.45+adjust-(cold?7:0)-(h.spec&&s.price>=.25*s.depth?4:0)-4*Math.log2(s.price/10)-(s.aggressor==='BB'?0:2);
         aggressive=premium?1-trap:clamp((mix(score,2,2)*.7+(blocker ? .12 : 0))*agg);
         enter=Math.max(aggressive,mix(score,Math.max(2,limit),5));
       }else{
