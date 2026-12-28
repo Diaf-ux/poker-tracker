@@ -83,7 +83,7 @@ const PokerTasks=(engine=>{
     return assemble(mode,s,s.solution??engine.solve(s));
   }
   function replay(spec){
-    if(spec.version!==version||![engine.legacyModel,engine.previousModel,engine.staticModel,model].includes(spec.model)||!Number.isFinite(spec.bet))
+    if(spec.version!==version||![engine.legacyModel,engine.previousModel,engine.staticModel,engine.priorRiver,model].includes(spec.model)||!Number.isFinite(spec.bet))
       throw Error('Incompatible task');
     const a=adapter(spec.mode);
     const s=a.restore(spec);
